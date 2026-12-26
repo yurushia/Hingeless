@@ -142,7 +142,6 @@ parts, and `kits/fire-emblem-awakening.toml` is a finished one. Everything a kit
 | `[pages]` `NAME = { marker, tap = [x, y], sounds = [] }` | a page of the bottom screen, how to tell it is up, and the tab that brings it up. Only if there are tabs. `sounds` mutes the click: the lengths in samples of the sounds that tap makes. To find them, run a step that touches the tab with `RUST_LOG=zakuro_core::sounds=trace` before it. Leave it out at first |
 | `[latches]` `NAME = { button, on, while, until }` | something to remember after its marker is gone: with a `button` (A, B, X or Y), it begins when that is pressed while `on` shows, and `on` goes within 24 frames. Without one, it begins as `on` shows. `while` has to show at that moment. It ends when `until` shows, and **only without an `until`** when `while` goes, so a long `until` can outlast menus and fights. Use its name like a marker's |
 | `hide = []` | markers of bottom-screen draws that are never drawn: sheets, bands, empty slots. With any, the bottom screen is drawn on transparency, and panels show only what is left, set into the scene. Goes at the top, before `[markers]` |
-| `[camera]` | lets the right stick turn and tilt the view. Only for games on the engine of Shin Megami Tensei IV, whose kit shows it. Takes addresses in the game's code, and a restart after a change |
 | `enhancements`, `smooth` | names of patches to turn on, from the engine's `enhancements.txt` or `[[patches]]` |
 | `[[patches]]` | changes to the game's code. Only take ones the person has, with their author. Do not make them up |
 
@@ -154,7 +153,7 @@ How moments are chosen:
 
 **Make it look like part of the game.** A piece with its grey or black sheet looks stuck on. Name the sheet under
 `hide`, give the pieces `round = 0` and `shadow = false`, and put each where a one-screen game would have it: the
-party in one corner, commands in another, lists above them. `kits/shin-megami-tensei-iv.toml` is built this way.
+party in one corner, commands in another, lists above them.
 Things that slide or open over others need a look of their own: try it with each member's turn, and short and long lists.
 
 Cut panels close around what the player needs, and leave out what the top screen already shows. Measure in the
@@ -193,5 +192,4 @@ copy the file over and use Settings, Library, Kits. It goes to everyone with a p
 - `cargo test -p player` checks the kits and layouts. Eight tests of `zakuro-gpu` failed before our changes too.
 - `python3 android/build.py` makes the APK and runs the Java tests.
 - Changes in `engine/` go into `engine/CHANGES.md`. Do not raise the engine's version: quick saves check it.
-- `smt4/` is the engine Shin Megami Tensei IV had before its kit. Nothing uses it, so do not change it.
 - The Android id stays `app.onescreen`, the app's first name. With another, players would lose their saves.

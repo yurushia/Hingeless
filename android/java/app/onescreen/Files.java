@@ -442,22 +442,6 @@ final class Files {
         }
     }
 
-    /** Bring in a game's saves from another folder like this one, unless it has some here. The old ones stay. */
-    static void adopt(File from, File data, String game) throws IOException {
-        File old = new File(from, "user/savedata/" + game);
-        File now = new File(data, "user/savedata/" + game);
-        if (!old.isDirectory() || now.exists()) {
-            return;
-        }
-        // The folder comes last, so that a copy that was cut short is made again.
-        String format = game + ".format";
-        if (new File(old.getParentFile(), format).isFile()) {
-            prepare(now.getParentFile());
-            copy(new File(old.getParentFile(), format), new File(now.getParentFile(), format), () -> { });
-        }
-        copyFolder(old, now, (done, total) -> { });
-    }
-
     // ---- Backups, which are exports kept with the game's data ----
 
     /** The newest first. */

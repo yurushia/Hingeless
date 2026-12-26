@@ -6456,7 +6456,7 @@ mod tests {
         }
     }
 
-    /// the steps of Shin Megami Tensei IV's glow leave memory as the CPU would: rows of tiles
+    /// the steps of a glow over the 3D scene leave memory as the CPU would: rows of tiles
     /// copied into a wider buffer, whose last columns stay, and a buffer halved into its own
     /// start, of an input taller than what was drawn, whose missing rows leave the output's be.
     #[cfg(feature = "vulkan")]

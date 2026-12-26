@@ -14,7 +14,6 @@ pub mod loader;
 pub mod memory;
 pub mod microphone;
 pub mod mods;
-pub mod orbit;
 pub mod replay;
 pub mod room;
 pub mod recompile_changes;
@@ -54,8 +53,6 @@ pub struct Config {
     /// library was given. where the interpreter had to step in is written in this folder, for the
     /// next start to translate that too.
     pub translate: Option<std::path::PathBuf>,
-    /// where the game's camera is, for the right stick to turn it. takes translated code.
-    pub orbit: Option<orbit::Camera>,
     /// recompiled code linked into the program, which comes before a
     /// library.
     pub linked: Option<recompiled::Linked>,
@@ -141,7 +138,6 @@ impl Default for Config {
             recompiled: None,
             require_recompiled: false,
             translate: None,
-            orbit: None,
             linked: None,
             find_recompiled: false,
             data_dir: None,

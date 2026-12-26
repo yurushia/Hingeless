@@ -71,17 +71,16 @@ final class Storage {
                     + "another location in the settings.");
             return false;
         }
-        return moved();
+        return recovered();
     }
 
-    /** Up to version 0.7.0 SMT IV had an engine of its own, with its saves in another folder. */
-    private boolean moved() {
+    /** Puts back what an import that was cut short had set aside. */
+    private boolean recovered() {
         try {
             Files.recover(data());
-            Files.adopt(new File(data(), "smt4"), data(), "00040000000E5C00");
             return true;
         } catch (IOException e) {
-            app.message("Shin Megami Tensei IV", "Its saves from the last version could not be copied to where they are now.\n\n" + e.getMessage());
+            app.message("Saves", "An import was cut short, and the saves from before it could not be put back.\n\n" + e.getMessage());
             return false;
         }
     }

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer};
 use zakuro_core::cheats::{is_code, Cheat};
 use zakuro_core::enhancements::{self, Enhancement};
-use zakuro_core::orbit::Camera;
 use zakuro_gpu::{Hidden, Sprite, SpriteTexture, NO_TEXTURE};
 
 /// the version of the format this program reads. raise it when kits need something older programs lack.
@@ -35,9 +34,6 @@ pub struct Kit {
     /// enhancements the engine does not come with.
     #[serde(default)]
     pub patches: Vec<Patch>,
-    /// where the game's code turns the camera, for the right stick to turn it all the way around. only games on
-    /// the engine of Shin Megami Tensei IV have it.
-    pub camera: Option<Camera>,
     pub markers: BTreeMap<String, Marker>,
     /// markers of what the game draws and the player is not to see, such as the sheet behind a menu. with any, the
     /// bottom screen is drawn on transparency, and panels show what is left.
@@ -393,12 +389,6 @@ impl Kit {
             }
         }
         let marker = |name: &String| self.markers.contains_key(name).then_some(()).ok_or_else(|| format!("there is no marker '{name}'"));
-        if let Some(camera) = &self.camera {
-            let at = camera.at;
-            if [at.control, at.walk, at.place].iter().any(|at| at % 4 != 0 || !(0x100000..0x4000000).contains(at)) {
-                return Err("control, walk and place of the camera have to be where functions of the game begin".into());
-            }
-        }
         self.hide.iter().try_for_each(marker)?;
         for (name, page) in &self.pages {
             marker(&page.marker)?;
@@ -515,14 +505,10 @@ mod tests {
     }
 
     #[test]
-    fn a_kit_names_what_to_hide_and_where_the_camera_is() {
-        let kit = Kit::built_in(0x0004_0000_000E_5C00).unwrap();
-        assert_eq!(kit.hidden().len(), kit.hide.len());
-        assert_eq!(kit.camera.unwrap().at.place, 0x276CAC);
-        let wrong = EXAMPLE.replace("[markers]", "[camera]\nbuild = \"rev0\"\nat = { control = 5, walk = 5, place = 5, walker = 0, follow = 0, scene = 0, lock = 0, options = 0, zoom = 0 }\n[markers]");
-        assert!(Kit::parse(&wrong).unwrap_err().contains("camera"));
-        let wrong = EXAMPLE.replace("[markers]", "hide = [\"nowhere\"]\n[markers]").replacen("moments = []\n", "", 1);
-        assert!(Kit::parse(&wrong).is_err());
+    fn a_kit_names_what_to_hide() {
+        let hiding = |name: &str| Kit::parse(&EXAMPLE.replacen("[markers]", &format!("hide = [\"{name}\"]\n[markers]"), 1));
+        assert!(hiding("nowhere").unwrap_err().contains("nowhere"));
+        assert_eq!(hiding("cursor").unwrap().hidden().len(), 1);
     }
 
     #[test]

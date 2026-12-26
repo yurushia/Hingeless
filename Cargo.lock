@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "hingeless-android"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "ash",
  "jni 0.21.1",
@@ -2112,7 +2112,6 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 name = "player"
 version = "0.1.0"
 dependencies = [
- "ab_glyph",
  "env_logger",
  "image",
  "log",

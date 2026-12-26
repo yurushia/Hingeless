@@ -202,14 +202,11 @@ impl App {
         let image = |(pixels, width, height, gpu): &(Arc<Vec<u8>>, u32, u32, Option<zakuro_gpu::GpuScreen>)| (pixels.clone(), *width, *height, *gpu);
         let (top, bottom) = (image(&top), image(&bottom));
         let right = ScreenImage { width: 0, height: 0, pixels: &[], gpu: None };
-        let size = self.window.as_ref().map(|window| window.inner_size()).unwrap_or_default();
-        let place = layout(size.width, size.height, ScreenLayout::OneScreen { bottom: self.bottom, inset: Inset::POPUP }, ScreenOrientation::North, WIDE, false).0;
-        let overlay = place.map_or_else(Overlay::default, |place| player.overlay(place));
         let shown = presenter.present(
             ScreenImage { width: top.1, height: top.2, pixels: &top.0, gpu: top.3 },
             ScreenImage { width: bottom.1, height: bottom.2, pixels: &bottom.0, gpu: bottom.3 },
             right,
-            &overlay,
+            &Overlay::default(),
         );
         match shown {
             Ok(()) | Err(PresentError::OutOfDate) => Ok(()),

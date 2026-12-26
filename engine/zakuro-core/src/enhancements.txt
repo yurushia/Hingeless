@@ -223,10 +223,6 @@ D3000000 08000000
 2020A748 0000003C
 D2000000 00000000
 
-= 00040000000E5C00 Shin Megami Tensei IV (USA)
-60 FPS | rev0 | lucky | The whole game runs twice as fast with it.
-204E3BA0 00000000
-
 = 000400000011C400 Pokémon Omega Ruby (USA)
 # 16:9: the camera's perspective setter (fovy s0, aspect s1, near s2, far s3), which every top-screen camera
 # goes through each frame, at 0x315974; the hook stands in for its vmov.f64 d9, d1 at 0x315980 (lr is saved

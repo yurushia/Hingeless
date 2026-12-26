@@ -27,30 +27,12 @@ final class FilesTest {
             moves(new File(root, "move"));
             backups(new File(root, "backups"));
             games(new File(root, "games"));
-            adopts(new File(root, "adopt"));
             check("/a/New/data\n/a/OldGames/x\n/a/New".equals(
                     Files.follow("/a/Old/data\n/a/OldGames/x\n/a/Old", new File("/a/Old"), new File("/a/New"))), "paths did not follow their folder");
         } finally {
             Files.delete(root);
         }
         System.out.println("Save transfers: all tests passed");
-    }
-
-    private static void adopts(File root) throws IOException {
-        File data = new File(root, "data");
-        File old = new File(data, "smt4");
-        Files.adopt(old, data, "T");
-        check(!new File(data, "user").exists(), "a game without old saves got some");
-        put(old, "user/savedata/T/slot1", "old");
-        put(old, "user/savedata/T.format", "form");
-        put(old, "user/savedata/U/slot1", "other");
-        Files.adopt(old, data, "T");
-        equal(read(new File(data, "user/savedata")), "{T.format=form, T/slot1=old}");
-        equal(read(new File(old, "user/savedata")), "{T.format=form, T/slot1=old, U/slot1=other}");
-        // Never over what was saved since.
-        put(data, "user/savedata/T/slot1", "new");
-        Files.adopt(old, data, "T");
-        equal(read(new File(data, "user/savedata")), "{T.format=form, T/slot1=new}");
     }
 
     private static void imports(File root) throws IOException {

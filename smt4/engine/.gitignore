@@ -1,9 +1,0 @@
-/target/
-/dist/
-/user/
-/cache/
-*.cci
-*.3ds
-*.cia
-*.sav
-*.ppm

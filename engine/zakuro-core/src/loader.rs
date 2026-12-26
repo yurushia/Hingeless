@@ -255,11 +255,9 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         }
     }
 
-    // in another build other code is there
-    let orbit = system.config.orbit.clone().filter(|camera| camera.build == build).map(|camera| camera.at);
     if let Some(folder) = system.config.translate.clone().filter(|_| system.recompiled.is_none()) {
         let path = folder.join(format!("{:016X}", title.program_id()));
-        match translate(&title, &code, &path, orbit.as_ref()) {
+        match translate(&title, &code, &path) {
             Ok(mut library) => {
                 let stale = library.check(&mut system.memory);
                 if stale > 0 {
@@ -364,18 +362,16 @@ pub fn swap_recompiled(system: &mut System, path: &std::path::Path) -> Result<()
 }
 
 /// the game's code, with any mod's changes in it, translated to this processor's. path is the hints' name.
-fn translate(title: &Title, code: &[u8], path: &std::path::Path, orbit: Option<&crate::orbit::Rig>) -> Result<crate::recompiled::Library, String> {
+fn translate(title: &Title, code: &[u8], path: &std::path::Path) -> Result<crate::recompiled::Library, String> {
     let started = std::time::Instant::now();
     let text = exheader_text(title);
     let hints: Vec<u32> = crate::hints::Hints::new(path, text.clone()).places().filter(|at| text.contains(at)).collect();
     let hints = zakuro_aot::discover::Image::from_exheader(&title.exheader, code).new_places(&hints);
-    let hooks = orbit.map_or_else(Vec::new, |rig| rig.hooks().to_vec());
-    let places: Vec<u32> = hooks.iter().map(|(at, _)| *at).collect();
-    let image = zakuro_aot::compile_title(title.program_id(), &title.exheader, code, &places, &hints, Default::default(), |_, _| {});
+    let image = zakuro_aot::compile_title(title.program_id(), &title.exheader, code, &[], &hints, Default::default(), |_, _| {});
     if image.entries.is_empty() {
         return Err("there is no code in it".into());
     }
-    let library = crate::recompiled::Library::direct(image.into_loaded_exec()?.with_overrides(&hooks));
+    let library = crate::recompiled::Library::direct(image.into_loaded_exec()?);
     log::info!("translated the game's code in {:.2} s, {}, {} hints", started.elapsed().as_secs_f32(), library.describe(), hints.len());
     Ok(library)
 }

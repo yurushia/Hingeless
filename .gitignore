@@ -3,6 +3,5 @@
 /data/
 /dist/
 /android/signing.keystore
-/smt4/target/
 *.keystore
 /work/

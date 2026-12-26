@@ -72,7 +72,7 @@ Panels are cut from the bottom screen's 320x240 pixels. F12 saves a picture to m
 To make a piece look like part of the scene, leave out what is behind it: name markers of the sheet, bands and empty
 slots in `hide = ["sheet", "band"]` at the top of the kit. The game then never draws those, and panels show the rest
 with its own soft edges. `around = ["row"]` in a panel cuts it down to the markers that are there, for lists of any
-length. [The Shin Megami Tensei IV kit](../kits/shin-megami-tensei-iv.toml) uses both, and [AGENTS.md](../AGENTS.md)
+length. [AGENTS.md](../AGENTS.md)
 has the full list of what a kit can say.
 
 ### 5. Patches, if you have them

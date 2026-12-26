@@ -7188,7 +7188,7 @@ impl Hardware {
     /// are: Echoes copies its battle scene's 240 shown columns of 256 into a buffer of its
     /// own each frame of a swirl, for the next frame to draw over. and the other way round,
     /// whole rows of tiles without a skip into a wider buffer, whose last columns stay as they
-    /// are: Shin Megami Tensei IV copies its 480 wide scene into a texture 512 wide every frame
+    /// are. A game can copy its 480 wide scene into a texture 512 wide every frame
     /// for its glow. false for anything else, for the CPU.
     pub(crate) fn strided_texture_copy<M: GpuMemory>(
         &mut self,
@@ -7475,7 +7475,7 @@ impl Hardware {
 
     /// a tiled buffer halved both ways into its own memory, on the GPU: into an image of its own
     /// first, which then becomes the smaller buffer, what the bigger one drew there gone as the
-    /// console would write over it. Shin Megami Tensei IV makes its glow this way, from 512 to
+    /// console would write over it. Some games make a glow this way, from 512 to
     /// 64 pixels in three steps every frame. the input can have more rows than the GPU holds,
     /// where its texture is taller than the scene copied into it: those rows are no part of the
     /// picture and the output's stay as they are. the output goes over the input's start, or

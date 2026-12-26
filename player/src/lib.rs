@@ -4,7 +4,6 @@
 pub mod compose;
 pub mod layout;
 pub mod logo;
-pub mod menu;
 pub mod mods;
 pub mod kit;
 pub mod scene;
@@ -15,14 +14,12 @@ use std::sync::Arc;
 
 use image::RgbaImage;
 use zakuro_common::Screen;
-use zakuro_core::orbit::Orbit;
 use zakuro_core::services::hid::InputState;
 use zakuro_core::{Config, FrameOutcome, System};
-use zakuro_gpu::{Overlay, Panel, SharedDevice, Viewport, Watch, NO_TEXTURE};
+use zakuro_gpu::{Panel, SharedDevice, Watch, NO_TEXTURE};
 
 use layout::Layout;
 use kit::Kit;
-use menu::Menus;
 use scene::Scene;
 
 /// the top screen's width at its height of 240, on a 16:9 display.
@@ -81,10 +78,6 @@ pub struct Player {
     panels: Vec<Panel>,
     /// how big the panels are, by what the kit says, or none of them.
     panel_size: Option<f32>,
-    /// turns the game's camera with the right stick, when the kit says where it is.
-    orbit: Option<Orbit>,
-    /// draws the game's menus from its memory, for a game there is a reader for.
-    menus: Option<Menus>,
     /// the frontend shows the whole bottom screen, which nothing may be missing from.
     whole: bool,
     /// how many frames the bottom screen has been drawn, and without what the kit hides.
@@ -92,8 +85,6 @@ pub struct Player {
     keep_bottom: bool,
     /// nothing of the bottom screen shows, so it is not drawn.
     unseen: bool,
-    /// the game's own boxes on the top screen are left out, as a menu here has all that they say.
-    boxless: bool,
     /// the top screen's width at its height of 240.
     width: f32,
     program_id: u64,
@@ -130,7 +121,6 @@ impl Player {
             device: options.device,
             clock: options.clock,
             enhancements,
-            orbit: kit.as_ref().and_then(|kit| kit.camera.clone()),
             patches: kit.as_ref().map(Kit::patches).unwrap_or_default(),
             update: options.update,
             dlc: options.dlc,
@@ -138,9 +128,7 @@ impl Player {
             ..Config::default()
         };
         let system = zakuro_core::loader::load(&options.game, config).map_err(|error| error.to_string())?;
-        let orbit = kit.as_ref().and_then(|kit| kit.camera.as_ref()).map(|camera| Orbit::new(camera.at));
-        let menus = Menus::new(program_id, Arc::new(title));
-        let mut player = Player { system, kit, orbit, menus, keep_bottom: options.keep_bottom, unseen: false, boxless: false, scene: Scene::default(), layout: Layout::default(), panels: Vec::new(), panel_size: Some(1.0), whole: false, clean: 0, width, program_id };
+        let mut player = Player { system, kit, keep_bottom: options.keep_bottom, unseen: false, scene: Scene::default(), layout: Layout::default(), panels: Vec::new(), panel_size: Some(1.0), whole: false, clean: 0, width, program_id };
         player.watch();
         Ok(player)
     }
@@ -154,19 +142,14 @@ impl Player {
 
     /// forgets what was on the screens, which are other ones now.
     fn start_over(&mut self) {
-        if let Some(orbit) = &mut self.orbit {
-            orbit.start_over();
-        }
         self.scene = Scene::default();
         self.layout = Layout::default();
         self.panels.clear();
-        self.menus.iter_mut().for_each(Menus::start_over);
         self.watch();
     }
 
     fn watch(&mut self) {
-        let boxes = self.menus.iter().flat_map(Menus::boxes).map(|hidden| hidden.texture);
-        let watch = self.kit.as_ref().map_or(Watch::Nothing, |kit| Watch::Textures(kit.textures().into_iter().chain(boxes).collect()));
+        let watch = self.kit.as_ref().map_or(Watch::Nothing, |kit| Watch::Textures(kit.textures().into_iter().collect()));
         self.system.gpu.watch_sprites(watch);
         self.hide();
     }
@@ -175,12 +158,7 @@ impl Player {
     fn hide(&mut self) {
         self.clean = 0;
         let kit = self.kit.as_ref().filter(|_| !self.whole);
-        let mut hidden = kit.map_or_else(Vec::new, Kit::hidden);
-        self.boxless = !self.whole && self.menus.as_ref().is_some_and(Menus::whole);
-        if self.boxless {
-            hidden.extend(self.menus.iter().flat_map(Menus::boxes));
-        }
-        self.system.gpu.hide_sprites(hidden);
+        self.system.gpu.hide_sprites(kit.map_or_else(Vec::new, Kit::hidden));
     }
 
     /// tells whether the frontend shows the whole bottom screen now, over the top one say.
@@ -227,15 +205,7 @@ impl Player {
         input.touch = input.touch.or_else(|| self.scene.tapping());
         let hushed = self.kit.as_ref().map_or(&[][..], |kit| self.scene.hushed(kit));
         self.system.hush_sounds(hushed);
-        if let Some(menus) = self.menus.as_ref().filter(|_| !self.whole) {
-            menus.steer(&mut input);
-        }
         self.system.set_input(input);
-        // while nothing shows that the kit has a name for, the player is out in the field
-        let field = self.moment().is_none() && !self.whole;
-        if let Some(orbit) = &mut self.orbit {
-            orbit.update(field, &input);
-        }
         let outcome = self.system.run_frame();
         let sprites: Vec<_> = self.system.gpu.shown_sprites().collect();
         if let Some(kit) = &self.kit {
@@ -244,15 +214,6 @@ impl Player {
                 Some(size) => self.layout.panels(self.scene.moment(kit), &self.scene, self.width, size),
                 None => Vec::new(),
             };
-        }
-        if let Some(menus) = &mut self.menus {
-            menus.frame(&self.system.memory, self.kit.as_ref().and_then(|kit| Some(self.scene.moment(kit)?.name.as_str())));
-            if !menus.needs_pieces() {
-                self.panels.clear();
-            }
-        }
-        if self.boxless != (!self.whole && self.menus.as_ref().is_some_and(Menus::whole)) {
-            self.hide();
         }
         // nobody sees the bottom screen while no piece of it shows, so the game's work on it is left out
         let unseen = !self.keep_bottom && !self.whole && self.panels.is_empty();
@@ -274,11 +235,6 @@ impl Player {
     /// the pieces of the bottom screen over the top one now.
     pub fn panels(&self) -> &[Panel] {
         &self.panels
-    }
-
-    /// the menus drawn here, for a presenter to put over the top screen, which is at place in the window.
-    pub fn overlay(&mut self, place: Viewport) -> Overlay {
-        self.menus.as_mut().filter(|_| !self.whole).map_or_else(Overlay::default, |menus| menus.overlay(place))
     }
 
     /// draws the panels at this size of what the kit says, or leaves them out.
@@ -309,10 +265,6 @@ impl Player {
     /// the picture on the one screen.
     pub fn picture(&mut self, width: u32, height: u32) -> RgbaImage {
         let [top, bottom] = self.screens();
-        let mut picture = compose::compose(&top, &bottom, &self.panels, width, height);
-        if let Some(menus) = &mut self.menus {
-            menus.onto(&mut picture);
-        }
-        picture
+        compose::compose(&top, &bottom, &self.panels, width, height)
     }
 }

@@ -7,5 +7,3 @@ liblinkernsbypass (BSD 2-Clause, LICENSE-libadrenotools.txt and LICENSE-linkerns
 The shaders and the second font have notices of their own (NOTICES-shaders.txt, LICENSE-SourceSans.txt).
 Compressed games are read with Zstandard (BSD 3-Clause, LICENSE-zstd.txt).
 
-The menus drawn over Shin Megami Tensei IV are lettered in Noto Sans SemiBold (SIL Open Font License 1.1, OFL.txt).
-Where that game keeps what they show was worked out by Masakado (MIT).

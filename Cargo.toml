@@ -1,6 +1,4 @@
 [workspace]
-# A build of its own, on its own version of the engine.
-exclude = ["smt4"]
 resolver = "2"
 members = ["engine/zakuro-common", "engine/zakuro-fs", "engine/zakuro-cpu", "engine/zakuro-gpu", "engine/zakuro-aot", "engine/zakuro-core", "player", "desktop", "android/native"]
 default-members = ["player", "desktop", "android/native"]

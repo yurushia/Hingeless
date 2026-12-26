@@ -179,28 +179,37 @@ mod tests {
         panels
     }
 
-    /// the panels of a fight of SMT IV with these pieces on the bottom screen.
-    fn in_a_fight(pieces: &[Sprite]) -> Vec<Panel> {
-        let kit = Kit::built_in(0x0004_0000_000E_5C00).expect("SMT IV has a kit");
-        let mut sprites = vec![sprite((0, 0, 0), true, [0.0, 0.617, 1.0, 0.167]), sprite((0, 0, 0), true, [0.009, 0.008, 0.241, 0.533])];
-        sprites.iter_mut().for_each(|sprite| sprite.texture = zakuro_gpu::NO_TEXTURE);
-        sprites.extend_from_slice(pieces);
-        let mut scene = Scene::default();
-        scene.frame(&kit, &sprites.iter().collect::<Vec<_>>(), PadState::default());
-        Layout::default().panels(scene.moment(&kit), &scene, 426.67, 1.0)
-    }
-
     #[test]
     fn a_panel_fits_what_is_there() {
+        let kit = Kit::parse(r#"
+kit = 1
+name = "Test"
+author = "Hingeless"
+version = 1
+title_ids = ["00040000000A0500"]
+[markers]
+bar = { screen = "bottom", texture = "none", at = [0.0, 0.617, 1.0, 0.167] }
+icon = { screen = "bottom", texture = "4:256x128", at = [[0.0, 1.0], 0.633, 0.106, 0.142] }
+[[moments]]
+name = "fight"
+when = ["bar"]
+panels = [{ from = [0, 148, 320, 40], to = "bottom-right", around = ["icon"], pad = [4, 2] }]
+"#).unwrap();
+        let bar = Sprite { texture: zakuro_gpu::NO_TEXTURE, ..sprite((0, 0, 0), true, [0.0, 0.617, 1.0, 0.167]) };
         let icon = |left: f32| sprite((4, 256, 128), true, [left, 0.633, 0.106, 0.142]);
-        let icons = |count: usize| in_a_fight(&[icon(0.2), icon(0.32), icon(0.44)][..count])[0];
-        let (two, three) = (icons(2), icons(3));
+        let icons = [icon(0.2), icon(0.32), icon(0.44)];
+        let panels = |count: usize| {
+            let mut scene = Scene::default();
+            scene.frame(&kit, &std::iter::once(&bar).chain(&icons[..count]).collect::<Vec<_>>(), PadState::default());
+            Layout::default().panels(scene.moment(&kit), &scene, 426.67, 1.0)
+        };
+        let (two, three) = (panels(2)[0], panels(3)[0]);
         assert!(three.source[2] > two.source[2] + 30.0);
         // both end at the same place on the right
         let right = |panel: &Panel| panel.place[0] + panel.place[2];
         assert!((right(&two) - right(&three)).abs() < 0.001);
-        // with none of them there, only the line that explains is left
-        assert_eq!(in_a_fight(&[]).len(), 1);
+        // with none of them there, it is left out
+        assert!(panels(0).is_empty());
     }
 
     #[test]

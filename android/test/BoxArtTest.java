@@ -9,15 +9,15 @@ final class BoxArtTest {
     public static void main(String[] args) throws IOException {
         List<String> names = Arrays.asList("Fire Emblem - Awakening (Europe) (En,Fr,De,Es,It)", "Fire Emblem - Awakening (USA)",
                 "Fire Emblem Echoes - Shadows of Valentia (USA) (En,Fr,Es)", "Fire Emblem Fates - Birthright (USA)",
-                "Fire Emblem Fates - Special Edition (USA)", "Fire Emblem Warriors (USA)", "Shin Megami Tensei IV (Japan)", "Shin Megami Tensei IV (USA)",
-                "Shin Megami Tensei IV - Apocalypse (USA)", "Pokemon X (USA)");
+                "Fire Emblem Fates - Special Edition (USA)", "Fire Emblem Warriors (USA)", "Bravely Default (Japan)", "Bravely Default (USA)",
+                "Bravely Second - End Layer (USA)", "Pokemon X (USA)");
         // The file's own name knows the edition, the game's name helps when the file was renamed.
         first(names, "Fire Emblem Fates - Special Edition (USA)", "Fire Emblem Fates - Special Edition (USA)", "Fire Emblem Fates");
         first(names, "Fire Emblem - Awakening (USA)", "Fire Emblem - Awakening (USA)", "Fire Emblem Awakening");
         first(names, "Fire Emblem - Awakening (USA)", "game", "Fire Emblem Awakening");
-        first(names, "Shin Megami Tensei IV (USA)", "smt4", "Shin Megami Tensei IV");
+        first(names, "Bravely Default (USA)", "bd", "Bravely Default");
         first(names, "Fire Emblem Echoes - Shadows of Valentia (USA) (En,Fr,Es)", "echoes", "FIRE EMBLEM ECHOES: Shadows of Valentia");
-        check(BoxArt.alike("Shin Megami Tensei IV (USA)", "Shin Megami Tensei IV") >= BoxArt.SURE, "sure of the same game");
+        check(BoxArt.alike("Bravely Default (USA)", "Bravely Default") >= BoxArt.SURE, "sure of the same game");
         check(BoxArt.alike("Fire Emblem Warriors (USA)", "Mario Kart 7 (USA)") < BoxArt.SURE, "not sure of another one");
         check(BoxArt.rank(names, "Zelda").isEmpty(), "nothing in common");
         check(BoxArt.encode("A & B (USA).png").equals("A%20%26%20B%20%28USA%29.png"), "address");

@@ -250,7 +250,7 @@ fn run() -> Result<(), String> {
     view.presenter.set_scaling(ScreenFilter::Smooth, false);
     // in turn, each on its own refresh. a newer picture that takes the place of a waiting one, as mailbox has it,
     // loses both when the GPU has not finished the newer. the console's rate is just below 60, so none pile up
-    // not with a short queue: a picture over 17 ms, as every other one of SMT IV's, then holds the game to 40 a second
+    // not with a short queue: a picture over 17 ms then holds the game to 40 a second
     view.presenter.set_vsync(true);
     loop {
         with(|shared| {
@@ -307,12 +307,6 @@ impl View {
         Ok(())
     }
 
-    /// where the top screen is in the window.
-    fn top(&self) -> Option<Viewport> {
-        let (width, height) = self.window.as_ref()?.size();
-        layout(width, height, self.arrangement(), ScreenOrientation::North, self.width, false).0
-    }
-
     /// the spot of the bottom screen under the finger.
     fn touch(&self, player: &Player, (x, y): (f32, f32)) -> Option<(u16, u16)> {
         let (width, height) = self.window.as_ref()?.size();
@@ -328,7 +322,6 @@ impl View {
         if self.window.is_none() {
             return Ok(());
         }
-        player.show_whole(self.bottom);
         // the whole bottom screen has the pieces on it already
         self.presenter.set_panels(if self.bottom { &[] } else { player.panels() });
         let scale = player.system.gpu.scale();
@@ -339,12 +332,11 @@ impl View {
                 (pixels, width, height, None)
             }
         });
-        let overlay = self.top().map_or_else(Overlay::default, |top| player.overlay(top));
         let shown = self.presenter.present(
             ScreenImage { width: top.1, height: top.2, pixels: &top.0, gpu: top.3 },
             ScreenImage { width: bottom.1, height: bottom.2, pixels: &bottom.0, gpu: bottom.3 },
             ScreenImage { width: 0, height: 0, pixels: &[], gpu: None },
-            &overlay,
+            &Overlay::default(),
         );
         match shown {
             Ok(()) | Err(PresentError::OutOfDate) => Ok(()),
@@ -422,9 +414,11 @@ fn play(view: &mut View) -> Result<Ended, String> {
             let _ = CHANGED.wait_timeout_while(lock(), Duration::from_millis(500), idle);
             next = Instant::now();
             shown_last = next;
+            counted = (0, Duration::ZERO, next);
             continue;
         }
 
+        player.show_whole(view.bottom);
         let began = Instant::now();
         let (buttons, sticks, finger, new) = with(|shared| (shared.buttons, shared.sticks, shared.finger, std::mem::take(&mut shared.tapped)));
         // two frames at least, for games that look at every other one

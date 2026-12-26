@@ -4,9 +4,6 @@ These crates are from 3comp (https://github.com/teton-dev/3comp) at commit
 f390d9cec4a55d816e01669ef03fdc7e9b962222, itself based on Zakuro. Both are MIT, see LICENSE. The
 crates keep 3comp's version number, which saved states check. Changed here:
 
-(`smt4/engine` is another copy of these crates, from Masakado. Nothing uses it since version 0.7.1, so changes here do
-not have to go there.)
-
 - zakuro-gpu, `raster/sprites.rs`: reports the small draws that made the pictures on the screens,
   so a scene can be recognised. `Gpu::watch_sprites` and `Gpu::shown_sprites`. It takes pictures drawn
   240 or 480 wide, as Echoes' maps are the latter.
@@ -14,10 +11,8 @@ not have to go there.)
   through 3comp's bottom layer. The display transfer keeps that transparency for 16-bit buffers too, and
   `Panel::clear` shows it. Vulkan only.
 - zakuro-gpu, `raster/hardware.rs`: a picture copied into a wider buffer (`strided_texture_copy`) and a tiled picture
-  halved into its own memory (`halve_in_place`) stay on the GPU. Shin Megami Tensei IV does both for its glow in every
+  halved into its own memory (`halve_in_place`) stay on the GPU. Some games do both for a glow in every
   3D frame, and each made the CPU wait for the GPU. Vulkan only.
-- zakuro-core, `orbit.rs` and `Config::orbit`: turns and tilts the camera of Shin Megami Tensei IV with the right
-  stick, from Masakado (MIT). It hooks three of the game's functions through zakuro-aot.
 - zakuro-gpu, `raster/hardware.rs`, `draw`: a draw over the whole picture replaces what was there in a taller
   buffer too. Without it, Echoes' maps showed stripes of an earlier picture. Vulkan only, not `gles.rs`.
 - zakuro-core, `enhancements.txt`: a "No glow" patch for Fates.
