@@ -1,0 +1,909 @@
+/// Japanese and Chinese menu text only. It has no Latin letters or digits.
+pub(crate) const MENU_FONT: &[u8] = include_bytes!("../engine/vendor/menu-font.ttf");
+pub(crate) const LATIN_FONT: &[u8] = include_bytes!("../assets/NotoSans-SemiBold.ttf");
+mod apps;
+mod book;
+mod camp;
+mod cards;
+mod change;
+mod choice;
+pub(crate) use choice::observe_dialogue;
+mod combat;
+pub(crate) use combat::observe_battle;
+mod destinations;
+mod entrance;
+mod entry;
+mod fill;
+mod growth;
+mod hints;
+mod ink;
+mod mido;
+mod navigator;
+pub(crate) use navigator::observe_field;
+mod paper;
+mod pause;
+mod play_log;
+mod reserve;
+mod roster;
+mod scene;
+pub(crate) use scene::{sheet, Region};
+mod shop;
+mod skills;
+mod status;
+mod title;
+use crate::{
+    controls::Intent,
+    game::{Action, View},
+    Result,
+};
+use ab_glyph::{point, Font, FontArc, ScaleFont};
+use tiny_skia::{FilterQuality, Paint, Pixmap, PixmapPaint, PixmapRef, Rect, Transform};
+use zakuro_core::services::hid::PadState as Pad;
+const INK: u32 = 0x0a1014;
+const LIME: u32 = 0xc6ff67;
+const GOLD: u32 = 0xffda83;
+const PAPER: u32 = 0xf8f7ee;
+type Box2 = [i32; 4];
+pub struct Ui {
+    viewport: [i32; 2],
+    canvas: Pixmap,
+    panel: camp::Panel,
+    previews: std::collections::HashMap<u16, Option<Pixmap>>,
+    font: FontArc,
+    cjk: FontArc,
+    custom_font: Option<FontArc>,
+    translate: bool,
+    extended_text: bool,
+    strings: Option<crate::i18n::Catalog>,
+    art: crate::iv_art::Atlas,
+    iv_font: ink::Fonts,
+    motion: crate::motion::Motion,
+    actor_motion: crate::motion::Motion,
+    list_motion: crate::motion::Motion,
+    ally_since: Option<u64>,
+    target_light: [u8; 3],
+    app_flash: crate::motion::Flash<4>,
+    history_flash: crate::motion::Flash<3>,
+    entrance: entrance::Entrance,
+    departing: cards::Departing,
+    effects_tail: u8,
+    clearance: combat::Clearance,
+    glow: [u8; 3],
+    feedback: crate::battle::FeedbackQueue,
+    conditions: roster::Conditions,
+    award: growth::Award,
+    reserve: reserve::Reserve,
+    allot_age: u8,
+    smirk: Option<crate::smirk::Art>,
+    card_pixels: Pixmap,
+    number: Pixmap,
+    animation: [bool; 2],
+    eye: Pixmap,
+    terrain: crate::chart::Terrain,
+    speakers: choice::Speakers,
+    sign: navigator::SignFade,
+    map_panel: Option<(String, bool, Pixmap)>,
+    hints: hints::Hints,
+    hints_changed: bool,
+    name_prompt: [bool; 4],
+    secondary: Vec<Action>,
+    hint_hits: Vec<(Box2, Intent)>,
+    hits: Vec<(Box2, Intent)>,
+    previous: View,
+    pub revision: u64,
+    pub damage: Option<[[u32; 4]; 1]>,
+    bindings: crate::desktop::bindings::Bindings,
+    gamepad: Option<crate::desktop::Legends>,
+}
+impl Ui {
+    #[cfg(test)]
+    pub fn new(title: Option<&zakuro_fs::Title>, aspect: f32) -> Result<Self> {
+        Self::with_pack(title, aspect, None)
+    }
+    pub fn with_pack(
+        title: Option<&zakuro_fs::Title>,
+        aspect: f32,
+        pack: Option<std::sync::Arc<zakuro_gpu::pack::Pack>>,
+    ) -> Result<Self> {
+        let art = title
+            .map(|t| crate::iv_art::Atlas::load(t, pack))
+            .unwrap_or_default();
+        Ok(Self {
+            viewport: [extent(aspect).0 as i32, extent(aspect).1 as i32],
+            previews: Default::default(),
+            motion: Default::default(),
+            actor_motion: Default::default(),
+            list_motion: Default::default(),
+            ally_since: None,
+            target_light: [0; 3],
+            app_flash: Default::default(),
+            history_flash: Default::default(),
+            entrance: Default::default(),
+            departing: Default::default(),
+            effects_tail: 0,
+            clearance: Default::default(),
+            glow: [0; 3],
+            feedback: Default::default(),
+            conditions: Default::default(),
+            award: Default::default(),
+            reserve: Default::default(),
+            allot_age: 0,
+            smirk: crate::smirk::Art::load(&art),
+            card_pixels: if art.hd_cards() {
+                Pixmap::new(154, 256)
+            } else {
+                Pixmap::new(77, 128)
+            }
+            .unwrap(),
+            number: Pixmap::new(96, 44).unwrap(),
+            animation: [false; 2],
+            eye: if art.hd_eyes() {
+                Pixmap::new(128, 64)
+            } else {
+                Pixmap::new(32, 16)
+            }
+            .unwrap(),
+            terrain: Default::default(),
+            speakers: Default::default(),
+            sign: Default::default(),
+            map_panel: None,
+            panel: camp::Panel::new(&art, aspect),
+            art,
+            iv_font: ink::Fonts::default(),
+            canvas: Pixmap::new(1280, 720).unwrap(),
+            cjk: FontArc::try_from_slice(MENU_FONT)?,
+            custom_font: None,
+            strings: None,
+            translate: false,
+            extended_text: false,
+            font: FontArc::try_from_slice(LATIN_FONT)?,
+            hints: Default::default(),
+            hints_changed: false,
+            name_prompt: [false; 4],
+            secondary: Vec::new(),
+            hint_hits: Vec::new(),
+            hits: Vec::new(),
+            previous: View::Hidden,
+            revision: 1,
+            damage: None,
+            bindings: Default::default(),
+            gamepad: None,
+        })
+    }
+    // The battle HUD is bottom-aligned instead of centred on taller
+    // displays. Use the same origin for both compositors and input.
+    pub fn battle_inset(&self) -> i32 {
+        match &self.previous {
+            View::Battle(b) if b.mode != 2 || b.auto => (self.viewport[1] - 720) / 2,
+            _ => 0,
+        }
+    }
+    pub fn hit(&self, (x, y): (f32, f32), inspecting: bool) -> Option<Intent> {
+        let (x, y) = (x * 1280., y * 720. - self.battle_inset() as f32);
+        let hit = |hits: &[(Box2, Intent)]| {
+            hits.iter()
+                .rev()
+                .find(|([l, t, w, h], _)| {
+                    (*l as f32..(l + w) as f32).contains(&x)
+                        && (*t as f32..(t + h) as f32).contains(&y)
+                })
+                .map(|v| v.1)
+        };
+        if let Some(hint) = hit(&self.hint_hits) {
+            // The input poll can see release before the fade is painted.
+            return inspecting.then_some(hint);
+        }
+        hit(&self.hits)
+    }
+    fn rect(&mut self, bounds: Box2, c: u32, a: u8) {
+        fill::fill(&mut self.canvas, bounds, c, a);
+    }
+    pub fn localize(
+        &mut self,
+        locale: &str,
+        text_locale: &str,
+        strings: std::collections::BTreeMap<String, String>,
+        font: Option<FontArc>,
+    ) {
+        self.extended_text = text_locale == "ja" || font.is_some();
+        self.custom_font = font;
+        self.translate = locale != "en" || !strings.is_empty();
+        self.strings = Some(crate::i18n::Catalog::new(
+            locale,
+            strings.into_iter().collect(),
+        ));
+    }
+    fn text(&mut self, b: Box2, c: u32, px: f32, s: &str) {
+        self.align(b, c, px, s, 0.5)
+    }
+    fn align(&mut self, b: Box2, c: u32, px: f32, s: &str, align: f32) {
+        let translated = self
+            .strings
+            .as_ref()
+            .filter(|_| self.translate || s.contains('\x1f'))
+            .map(|t| t.get(crate::i18n::binding(s)).into_owned());
+        let s = translated.as_deref().unwrap_or(s);
+        if !self.iv_font.label(&mut self.canvas, b, c, px, s, align) {
+            self.fallback(b, c, px, s, align)
+        }
+    }
+    fn fallback(&mut self, [x, y, w, h]: Box2, c: u32, px: f32, s: &str, align: f32) {
+        let pick = |ch| {
+            if self.font.glyph_id(ch).0 != 0 {
+                &self.font
+            } else if let Some(font) = self.custom_font.as_ref().filter(|f| f.glyph_id(ch).0 != 0) {
+                font
+            } else {
+                &self.cjk
+            }
+        };
+        let width = s
+            .chars()
+            .map(|ch| {
+                let font = pick(ch).as_scaled(px);
+                font.h_advance(font.glyph_id(ch))
+            })
+            .sum::<f32>();
+        if width <= 0. {
+            return;
+        }
+        let ratio = ((w - 12).max(1) as f32 / width).min(1.);
+        let font = self.font.as_scaled(px * ratio);
+        let mut cursor = (x as f32 + 6. + ((w - 12) as f32 - width * ratio) * align).round();
+        let baseline = y as f32 + (h as f32 + font.ascent() + font.descent()) * 0.5;
+        let col = c.to_be_bytes();
+        let dst = self.canvas.data_mut();
+        for ch in s.chars() {
+            let font = pick(ch).as_scaled(px * ratio);
+            let mut glyph = font.scaled_glyph(ch);
+            glyph.position = point(cursor, baseline);
+            cursor += font.h_advance(glyph.id);
+            if let Some(g) = font.outline_glyph(glyph) {
+                let origin = g.px_bounds().min;
+                g.draw(|xx, yy, coverage| {
+                    let (x, y) = (origin.x as i32 + xx as i32, origin.y as i32 + yy as i32);
+                    if !(0..1280).contains(&x) || !(0..720).contains(&y) {
+                        return;
+                    }
+                    let off = (y * 1280 + x) as usize * 4;
+                    for (dst, src) in dst[off..off + 4]
+                        .iter_mut()
+                        .zip([col[1], col[2], col[3], 255])
+                    {
+                        *dst =
+                            (*dst as f32 * (1. - coverage) + src as f32 * coverage).round() as u8;
+                    }
+                });
+            }
+        }
+    }
+    fn key(&self, p: Pad) -> &'static str {
+        self.bindings.legend(p, self.gamepad)
+    }
+    pub fn bindings(&mut self, bindings: crate::desktop::bindings::Bindings) {
+        if self.bindings != bindings {
+            self.bindings = bindings;
+            self.hints_changed = true;
+        }
+    }
+    pub fn prepare(
+        &mut self,
+        title: &zakuro_fs::Title,
+        view: &View,
+        m: &zakuro_core::memory::Memory,
+        frame: u64,
+    ) {
+        self.iv_font.prepare(
+            title,
+            self.art.pack.as_deref(),
+            self.extended_text.then_some(&m.text_codec),
+        );
+        let purchase = if matches!(view, View::Apps(v) if v.mode == 5) {
+            crate::game::ptr(m, 0x43dc88)
+                .and_then(|p| m.plain_read32(p + 0x49c))
+                .map(f32::from_bits)
+        } else {
+            None
+        };
+        self.animation[0] |= self.app_flash.sample(frame, purchase);
+        self.animation[1] |= self
+            .history_flash
+            .sample(frame, status::history_intensity(view, m));
+        self.sample_dialogue_band(crate::game::dialogue_band_clear(m, view));
+        self.sample_name_prompt(
+            matches!(view, View::Name { phase: 2, .. }).then(|| crate::game::entry_prompt(m)),
+        );
+        self.hints_changed |= self.speakers.sample(view, &m.phys.fcram);
+        self.sign.sample(matches!(view, View::Field(..)));
+        self.hints_changed |= self.clearance.sample(view, self.viewport[1]);
+        // The effect columns on the top screen finish fading eleven display
+        // ticks after Back. Keep both cards and clickable rows off that image.
+        let before = self.effects_tail;
+        self.effects_tail = match view {
+            View::Battle(b) if b.mode == 2 && !b.auto => 12,
+            View::Battle(_) => before.saturating_sub(1),
+            _ => 0,
+        };
+        self.hints_changed |= before != 0 && self.effects_tail == 0;
+        if matches!(view, View::Battle(b) if b.target.is_some()) {
+            self.ally_since.get_or_insert(frame);
+        } else {
+            self.ally_since = None;
+        }
+        self.target_light = if matches!(view, View::Battle(b) if b.enemies.is_some()) {
+            let hud = crate::game::ptr(m, 0x439ca8);
+            crate::targets::eye_light(|offset| m.plain_read32(hud? + offset), frame)
+        } else {
+            [0; 3]
+        };
+        let (context, row) = match view {
+            View::Apps(v) => match (&v.confirm, v.sort) {
+                (Some((_, row)), _) => (605, *row),
+                (_, Some(row)) => (604, row),
+                _ => (603, v.row),
+            },
+            View::Level(v) => (606, v.row),
+            View::Allot(_, Some((_, row))) => (607, *row),
+            View::Lesson(v) => (800 + v.stage as u64 * 128 + v.phase as u64, view.tag().1),
+            View::Skills(v) => (602, v.row),
+            View::FilePrompt(v) => (602, v.answers.as_ref().map_or(usize::MAX, |(_, i)| *i)),
+            View::Files { row, .. } => (601, *row),
+            View::Title {
+                row, audio: false, ..
+            } => (600, *row),
+            View::Book(v) => {
+                for entry in &v.rows {
+                    self.art.prepare(title, entry.demon.id);
+                }
+                (800 + v.menu.len() as u64, v.focus)
+            }
+            View::Scan(v) => {
+                for d in &v.parents {
+                    self.art.prepare(title, d.id);
+                }
+                (760, v.display.current.unwrap_or(v.parents.len()))
+            }
+            View::Mido(v) => {
+                for &id in &v.species {
+                    self.art.prepare(title, id);
+                }
+                (700 + v.phase as u64, v.row)
+            }
+            View::Terminal(t) => (0x200000000, t.first + t.row),
+            View::Town(t) => {
+                if let Some(id) = t.image {
+                    self.previews.entry(id).or_insert_with(|| {
+                        crate::town::preview(title, id, self.art.pack.as_deref())
+                    });
+                }
+                (0x100000000 + u64::from(t.area), t.row)
+            }
+            View::Challenges(q) => (
+                500 + 2 * u64::from(q.main) + u64::from(q.sort.is_some()),
+                q.sort.unwrap_or(q.start + q.row),
+            ),
+            View::Camp(c) => c
+                .stock
+                .sort
+                .map_or((1 + c.labels.len() as u64, c.row), |row| (617, row)),
+            View::SkillChange(v) => (if v.answers.is_some() { 611 } else { 610 }, v.tag().1),
+            View::Choice { rows, row, .. } => (200 + rows.len() as u64, *row),
+            View::Battle(b) if !b.commands.is_empty() => (100 + b.actor as u64, b.row),
+            _ => (0, 0),
+        };
+        let (list, entry) = match view {
+            View::Battle(b) if !b.commands.is_empty() && !b.list.is_empty() => (
+                1000 + b.mode as u64 * 4 + b.actor as u64,
+                b.first + b.selected,
+            ),
+            _ => (0, 0),
+        };
+        // Sample motion on every tick, including sparse screenshot runs
+        // and dropped presentations. Latch the last unsent change.
+        self.animation[0] |= self.motion.advance(context, row, frame);
+        self.animation[1] |= self.list_motion.advance(list, entry, frame);
+        let actor = match view {
+            View::Battle(b) => b.command_actor().unwrap_or(usize::MAX),
+            _ => usize::MAX,
+        };
+        self.animation[0] |= self.actor_motion.advance(1, actor, frame);
+        self.animation[0] |= self.entrance.sample(view, m, frame);
+        self.animation[0] |= self.departing.sample(view, m, frame);
+        self.feedback.sample(view, m, frame);
+        self.hints_changed |= self.conditions.sample(view, m, frame);
+        self.hints_changed |= self.award.sample(view, frame);
+        self.hints_changed |= self.reserve.sample(view, m, frame);
+        // At the start of phase 4 the guest still displays all five rows.
+        // Wait for the caption to cover Luck before showing the compact table.
+        self.allot_age = match view {
+            View::Allot(_, Some(_)) => u8::MAX,
+            View::Allot(_, None) => self.allot_age.saturating_add(1),
+            _ => 0,
+        };
+        self.hints_changed |= self.allot_age == 18;
+        self.terrain.prepare(title, m, self.art.pack.as_deref());
+        let members = match view {
+            View::Status(v) => {
+                if let crate::status::Content::History { entries, first, .. } = &v.content {
+                    for &(id, _) in entries.iter().skip(*first).take(36) {
+                        self.art.prepare(title, id);
+                    }
+                }
+                if let crate::status::Content::Dismiss { unit, .. } = &v.content {
+                    self.art.prepare(title, unit.species);
+                }
+                if let crate::status::Content::Roster { slots, .. } = &v.content {
+                    for h in slots.iter().flatten() {
+                        self.art.prepare(title, h.species);
+                    }
+                }
+                return;
+            }
+            View::Skills(v) => {
+                for skill in &v.list {
+                    self.art.prepare(title, skill.caster.species);
+                }
+                return;
+            }
+            View::Battle(b) => &b.members,
+            View::Camp(c) => {
+                for h in c.reserves.iter().flatten() {
+                    self.art.prepare(title, h.species)
+                }
+                &c.members
+            }
+            _ => return,
+        };
+        for (_, h) in members {
+            self.art.prepare(title, h.species)
+        }
+    }
+    fn plate(&mut self, [x, y, w, h]: Box2, active: bool) {
+        let edge = if active { LIME } else { 0x778185 };
+        self.rect([x - 2, y - 2, w + 4, h + 4], 0x030507, 207);
+        self.rect([x, y, w, h], edge, if active { 253 } else { 168 });
+        self.rect(
+            [x + 1, y + 1, w - 2, h - 2],
+            if active { 0x1d3518 } else { 0x070b10 },
+            242,
+        );
+        self.art.sprite(
+            &mut self.canvas,
+            "partypanel",
+            2,
+            if w > 3 * h { 1 } else { 0 },
+            [x + 1, y + 1, w - 2, h - 2],
+            if active { 0.16 } else { 0.09 },
+        );
+        if active {
+            self.rect([x + 1, y + 1, 4, h - 2], LIME, 255)
+        }
+    }
+    fn commands(&mut self, labels: &[String], selected: usize, battle: bool, enabled: bool) {
+        let step = if battle {
+            88
+        } else {
+            161.min(1196 / labels.len().max(1) as i32)
+        };
+        let left = if battle {
+            1230 - step * labels.len() as i32
+        } else {
+            640 - step * labels.len() as i32 / 2
+        };
+        let y = if battle {
+            527 - self.clearance.info_lift()
+        } else {
+            camp::COMMAND_END - 116
+        };
+        for (i, label) in labels.iter().enumerate() {
+            let active = i == selected;
+            let x = left + step * i as i32;
+            // The guest leaves an empty Relic command focused. Depress it on
+            // confirm without moving the hit box or opening a synthetic page.
+            let empty =
+                label == "Relic" && matches!(&self.previous, View::Camp(c) if c.relics_empty);
+            let pressed = empty && self.hints.relic_press > 0;
+            let lift = if pressed { 0. } else { self.motion.lift(i) };
+            let side = 74 + (20. * lift).round() as i32;
+            let floor = y + 112;
+            let top = floor - side;
+            let cx = x + step / 2;
+            let box2 = [cx - side / 2, top, side, side];
+            let (bank, n) = if battle {
+                ("battlelow", 221)
+            } else {
+                ("commandmenu", 34)
+            };
+            let opacity = if empty { 0.6 } else { 1. };
+            self.art
+                .sprite(&mut self.canvas, bank, 0, n + active as u16, box2, opacity);
+            let size = 50 + (6. * lift).round() as i32;
+            self.art.command(
+                &mut self.canvas,
+                label,
+                battle,
+                [cx - size / 2, top + 4, size, size],
+                active,
+            );
+            let width = 78 + (12. * lift).round() as i32;
+            let height = 26 + (4. * lift).round() as i32;
+            let bounds = [cx - width / 2, floor - height - 2, width, height];
+            if !self
+                .art
+                .caption(&mut self.canvas, label, battle, bounds, active)
+            {
+                self.iv_name(bounds, if active { 0 } else { 0xffffff }, label, 0.5);
+            }
+            if enabled {
+                self.hits.push((
+                    if battle {
+                        [x, y - 4, step, 116]
+                    } else {
+                        [x, camp::COMMAND_TOP, step, floor - camp::COMMAND_TOP]
+                    },
+                    if battle {
+                        Intent::Battle(i)
+                    } else {
+                        Intent::Camp(i)
+                    },
+                ))
+            }
+        }
+    }
+    fn skill_rank(&mut self, right: i32, mid: i32, rank: u8) {
+        if rank > 0 {
+            let plate = [right - 22, mid, 22, 15];
+            self.rect(plate, 0, 228);
+            self.iv_number(plate, 0xa6ff00, &format!("+{rank}"), 0.);
+        }
+    }
+    fn move_row(&mut self, entry: &crate::battle::Entry, area: Box2, on: bool) {
+        self.move_ink(entry, area, on, false);
+    }
+    fn move_ink(&mut self, entry: &crate::battle::Entry, area: Box2, on: bool, dim: bool) {
+        self.colored_row(
+            entry,
+            area,
+            on,
+            if dim {
+                0x626264
+            } else if on {
+                0xffffff
+            } else {
+                0
+            },
+        );
+    }
+    fn inherited_row(&mut self, entry: &crate::battle::Entry, area: Box2, on: bool) {
+        self.colored_row(entry, area, on, if on { LIME } else { 0x177711 });
+    }
+    fn colored_row(&mut self, entry: &crate::battle::Entry, area: Box2, on: bool, color: u32) {
+        let [x, y, w, h] = area;
+        if on {
+            self.rect(area, 0x000000, 255);
+            self.rect([x, y + h - 3, w, 3], 0xc3080a, 255);
+        } else {
+            self.art
+                .sprite(&mut self.canvas, "common", 0, 0, area, 0.89);
+            self.art
+                .sprite(&mut self.canvas, "partypanel", 2, 0, area, 0.12);
+        }
+        let mid = y + h / 2;
+        if let Some(icon) = entry.icon {
+            self.art.sprite(
+                &mut self.canvas,
+                "icon",
+                1,
+                icon,
+                [x + 10, mid - 16, 32, 32],
+                1.,
+            );
+        }
+        self.skill_rank(x + 44, mid, entry.rank);
+        let right = x + w - 7;
+        let cost = entry.detail.strip_suffix(" MP");
+        let label_width = w - if cost.is_some() {
+            121
+        } else if entry.detail.is_empty() {
+            50
+        } else {
+            108
+        };
+        let label_h = if on { 30 } else { 26 };
+        self.iv_text(
+            [x + 44, mid - label_h / 2, label_width, label_h],
+            color,
+            &entry.name,
+            0.,
+        );
+        if let Some(cost) = cost {
+            self.rect([right - 67, mid - 14, 67, 28], 0, 255);
+            self.iv_number([right - 64, mid - 12, 39, 24], 0xffffff, cost, 1.);
+            self.iv_name([right - 23, mid - 4, 22, 15], 0xc6ff69, "MP", 0.);
+        } else if let Some(n) = entry.detail.strip_prefix('×') {
+            let fg = if on { 0xffffff } else { 0 };
+            self.iv_name([right - 48, mid - 9, 14, 18], fg, "×", 0.);
+            self.iv_number([right - 35, mid - 12, 35, 24], fg, n, 1.);
+        } else if !entry.detail.is_empty() {
+            self.iv_name(
+                [right - 64, mid - 11, 64, 22],
+                if on { 0xffffff } else { 0 },
+                &entry.detail,
+                1.,
+            );
+        }
+    }
+    fn clear_patch(&mut self, bounds: [u32; 4]) {
+        self.damage = Some([bounds]);
+        let [l, t, r, b] = bounds.map(|v| v as usize);
+        for row in self
+            .canvas
+            .data_mut()
+            .chunks_exact_mut(1280 * 4)
+            .take(b)
+            .skip(t)
+        {
+            row[l * 4..r * 4].fill(0);
+        }
+        self.revision += 1;
+    }
+    fn paint(&mut self, view: &View, frame: u64, pad: Option<crate::desktop::Legends>) {
+        let [buttons, grid] = std::mem::take(&mut self.animation);
+        let sign_changed = self.sign.changed();
+        let moving = buttons || grid || sign_changed;
+        let old_glow = self.glow;
+        self.glow = self.ally_since.map_or(self.target_light, |start| {
+            crate::targets::Targets::glow(frame.saturating_sub(start))
+        });
+        let pop_changed = self.feedback.latch()
+            | std::mem::take(&mut self.hints_changed)
+            | (old_glow != self.glow && matches!(view, View::Battle(b) if b.target.is_some()));
+        if !pop_changed && moving && self.previous == *view && self.gamepad == pad {
+            match view {
+                View::Status(v) if grid && !buttons && self.refresh_history_focus(v) => return,
+                View::Battle(b)
+                    if self.effects_tail == 0
+                        && grid
+                        && b.total <= 6
+                        && self.clearance.info_lift() == 0
+                        && !buttons
+                        && !b.list.is_empty()
+                        && !b.commands.is_empty() =>
+                {
+                    self.clear_patch([900, 342, 1234, 643]);
+                    self.hits.retain(|(_, h)| !matches!(h, Intent::Move(_)));
+                    self.battle_grid(b);
+                    return;
+                }
+                View::Camp(c) if buttons && !c.labels.is_empty() && c.stock.sort.is_none() => {
+                    let (top, end) = (camp::COMMAND_TOP as u32, camp::COMMAND_END as u32);
+                    self.damage = Some([[0, top, 1280, end]]);
+                    self.revision += 1;
+                    let range = top as usize * 1280 * 4..end as usize * 1280 * 4;
+                    self.canvas.data_mut()[range.clone()]
+                        .copy_from_slice(&self.panel.backdrop.data()[range]);
+                    self.hits.retain(|(_, h)| !matches!(h, Intent::Camp(_)));
+                    self.commands(&c.labels, c.row, false, c.stock.phase != 0);
+                    return;
+                }
+                _ => (),
+            }
+        }
+        if !moving && !pop_changed && self.previous == *view && self.gamepad == pad {
+            if old_glow != self.glow {
+                if let View::Battle(b) = view {
+                    if let Some(t) = b.enemies.as_ref().filter(|t| self.show_targets(t)) {
+                        let lift = self.clearance.info_lift() as u32;
+                        self.clear_patch([516, 666 - lift, 1170, 708 - lift]);
+                        self.hits.retain(|(_, h)| !matches!(h, Intent::Enemy(_)));
+                        self.target_strip(t);
+                    }
+                }
+            }
+            return;
+        }
+        // The map alone can move every tick. Keep stationary controls
+        // and their hit regions, and upload only the map's changed bounds.
+        if let (View::Field(before, old), View::Field(now, new)) = (&self.previous, view) {
+            if !pop_changed
+                && !before.open
+                && !now.open
+                && before.failed == now.failed
+                && before.atlas == now.atlas
+                && self.terrain.ready(now)
+                && old == new
+                && self.gamepad == pad
+            {
+                self.clear_patch([950, 60, 1259, 321]);
+                self.chart(now, &[]);
+                if !now.failed && !new.is_empty() {
+                    self.mini_hit();
+                }
+                self.previous = view.clone();
+                return;
+            }
+        }
+        self.damage = None;
+        self.previous = view.clone();
+        self.gamepad = pad;
+        self.revision += 1;
+        self.canvas.data_mut().fill(0);
+        self.hits.clear();
+        self.secondary.clear();
+        self.hint_hits.clear();
+        match view {
+            View::FilePrompt(v) => self.file_prompt(v),
+            View::FileTransfer { saving, step } => self.transfer(*saving, *step),
+            View::Files {
+                slots,
+                row,
+                saving,
+                empty,
+            } => {
+                self.files(slots, *row, *saving, empty);
+            }
+            View::Town(v) => self.town(v),
+            View::Terminal(v) => self.terminal(v),
+            View::Transit(to, keys) => self.transit(to, keys),
+            View::Challenges(v) => self.challenges(v),
+            View::Camp(c) => self.camp(c),
+            View::PlayLog(v) => self.play_log(v),
+            View::Inventory(v) => self.inventory(v),
+            View::Status(v) => self.status(v),
+            View::RosterExit { sheet, age } => self.roster_exit(sheet, *age),
+            View::Shop(v) => self.shop(v),
+            View::Book(v) => self.book(v),
+            View::Mido(v) => self.mido(v),
+            View::Scan(v) => self.scan(v),
+            View::Skills(v) => self.skills(v),
+            View::Apps(v) => self.apps(v),
+            View::SkillChange(v) => self.change_skill(v),
+            View::Lesson(v) => self.lesson(v),
+            View::Battle(b) => self.battle(b),
+            View::ResultNext => {
+                self.reserve_strip();
+                self.actions_at(&[Action(Pad::A, "Next")], 795, 14);
+            }
+            View::Level(v) => self.level(v),
+            View::Allot(v, None) if self.allot_age < 18 => self.actions(&v.keys),
+            View::Allot(v, answers) => self.review(v, answers.as_ref()),
+            View::AppAward(_, keys) => self.app_award(keys),
+            View::Hidden => (),
+            View::Field(c, a) => self.chart(c, a),
+            View::Actions(a) if a.iter().any(|key| key.1 == "Skip") => {
+                // Transit also publishes Skip. Only Scan owns a fusion caption.
+                self.actions_at(a, 1252, 660);
+            }
+            View::Actions(a) => self.actions(a),
+            View::Engage(phase) => self.engage(*phase),
+            View::Choice {
+                battle,
+                elevator,
+                held,
+                rows,
+                row,
+                keys,
+                help,
+            } => {
+                if keys.iter().any(|a| a.1 == "Quest") {
+                    self.facility(rows, *row, held.as_ref(), help, keys);
+                    return;
+                }
+                self.actions(keys);
+                if let crate::game::ChoiceHelp::Restart(lines) = help {
+                    let labels = rows.iter().map(|s| vec![s.as_str()]).collect::<Vec<_>>();
+                    self.answer_rows(&labels, *row, [320, 130, 640, 56], false);
+                    self.travel_help([316, 304, 648, 86], lines);
+                } else if let Some(floor) = elevator {
+                    self.elevator(floor, rows, *row);
+                } else {
+                    self.choice(rows, *row, held.as_ref(), *battle);
+                }
+            }
+            View::Title {
+                row,
+                rows,
+                help,
+                audio,
+                levels,
+            } => self.title_menu(rows, *row, help, *audio, *levels),
+            View::Name { phase: 4, .. } => {
+                self.actions(&[Action(Pad::B, "Cancel"), Action(Pad::A, "OK")])
+            }
+            View::Name { keys, row, .. } => self.name_entry(keys, *row),
+        }
+    }
+    pub fn capture(
+        &self,
+        (pixels, w, h): &zakuro_core::Screen,
+        aspect: f32,
+        layout: f32,
+    ) -> Pixmap {
+        let (width, height) = extent(layout);
+        let (ow, oh) = extent(aspect);
+        let mut out = Pixmap::new(width, height).unwrap();
+        let src = PixmapRef::from_bytes(pixels, *w, *h).unwrap();
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let regions = self.regions();
+        if regions.is_empty() {
+            out.draw_pixmap(
+                0,
+                0,
+                src,
+                &paint,
+                Transform::from_scale(width as f32 / *w as f32, height as f32 / *h as f32),
+                None,
+            );
+        } else {
+            out.fill(tiny_skia::Color::BLACK);
+            for scene::Region {
+                source: [sx, sy, sw, sh],
+                dest: [x, y, rw, rh],
+            } in regions
+            {
+                let edge = |x: i32, n: u32, k: u32| (x as u32 * n + k / 2) / k;
+                let (l, t) = (edge(sx, *w, 400), edge(sy, *h, 240));
+                let (r, b) = (edge(sx + sw, *w, 400), edge(sy + sh, *h, 240));
+                let area = tiny_skia::IntRect::from_xywh(l as i32, t as i32, r - l, b - t).unwrap();
+                let tile = src.clone_rect(area).unwrap();
+                let transform =
+                    Transform::from_scale(rw as f32 / (r - l) as f32, rh as f32 / (b - t) as f32)
+                        .post_translate(
+                            x as f32 + (width - 1280) as f32 * 0.5,
+                            y as f32 + (height - 720) as f32 * 0.5,
+                        );
+                out.draw_pixmap(0, 0, tile.as_ref(), &paint, transform, None);
+            }
+        }
+        if self.previous != View::Hidden {
+            let layer = self.layer();
+            let (x, y) = (
+                ((width - layer.width()) / 2) as i32,
+                ((height - layer.height()) / 2) as i32 + self.battle_inset(),
+            );
+            out.draw_pixmap(
+                x,
+                y,
+                layer.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        if (ow, oh) == (width, height) {
+            return out;
+        }
+        let mut fitted = Pixmap::new(ow, oh).unwrap();
+        fitted.fill(tiny_skia::Color::BLACK);
+        let k = (ow as f32 / width as f32).min(oh as f32 / height as f32);
+        let t = Transform::from_scale(k, k).post_translate(
+            (ow as f32 - width as f32 * k) * 0.5,
+            (oh as f32 - height as f32 * k) * 0.5,
+        );
+        fitted.draw_pixmap(0, 0, out.as_ref(), &paint, t, None);
+        fitted
+    }
+}
+
+pub fn extent(aspect: f32) -> (u32, u32) {
+    let width = if aspect > 1.8 {
+        (720. * aspect).round() as u32
+    } else {
+        1280
+    };
+    let height = (width as f32 / aspect).round() as u32;
+    (width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_performance_overlay_font_has_letters_and_digits() {
+        let panel = |font| mido::performance::Panel::new(font, String::new()).unwrap();
+        assert!(panel(super::LATIN_FONT).legible());
+        assert!(!panel(super::MENU_FONT).legible());
+    }
+}

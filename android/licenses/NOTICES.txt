@@ -1,0 +1,11 @@
+Hingeless runs games you supply. It contains no game.
+
+The launcher is based on Masakado's (MIT, LICENSE-Masakado.txt), and handles several games the way 3comp's does (MIT,
+LICENSE-3comp.txt). The engine is Zakuro as changed by 3comp (MIT,
+LICENSE-3comp.txt). Game code is translated by zakuro-aot, from Masakado (MIT), through 3dsrecomp's interface (MIT). Custom GPU drivers load through libadrenotools and
+liblinkernsbypass (BSD 2-Clause, LICENSE-libadrenotools.txt and LICENSE-linkernsbypass.txt).
+The shaders and the second font have notices of their own (NOTICES-shaders.txt, LICENSE-SourceSans.txt).
+Compressed games are read with Zstandard (BSD 3-Clause, LICENSE-zstd.txt).
+
+Shin Megami Tensei IV runs on Masakado by K1ngst0m and its contributors (MIT, LICENSE-Masakado.txt), changed for Hingeless.
+It uses SDL 3 (zlib licence) and the font Noto Sans (SIL Open Font License).

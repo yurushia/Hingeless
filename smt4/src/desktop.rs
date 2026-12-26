@@ -1,0 +1,669 @@
+use crate::{Options, Result};
+pub mod bindings;
+mod menu;
+mod pads;
+use mido::presenter::{self, viewport};
+#[derive(Default)]
+pub struct Pictures<'a> {
+    details_revision: u64,
+    details: Layer<'a>,
+    composed: Option<presenter::FrameTexture<'a>>,
+    pub performance: Layer<'a>,
+}
+use mido::pacing::*;
+use sdl3::{
+    audio::AudioStreamOwner,
+    event::Event,
+    gamepad::{Axis, Button, Gamepad},
+    keyboard::{Keycode, Scancode as Key},
+    pixels::{Color, PixelFormat},
+    render::{FRect, Texture, TextureCreator, WindowCanvas},
+    video::WindowContext,
+};
+use std::time::{Duration, Instant};
+use zakuro_core::services::hid::{InputState, PadState as Pad};
+#[cfg(test)]
+use zakuro_core::AUDIO_SAMPLE_RATE;
+include!("pacing.rs");
+pub struct Desktop {
+    pub canvas: WindowCanvas,
+    // Keep the Vulkan queue alive until the SDL renderer is gone.
+    pub shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
+    pub live_textures: crate::packages::textures::Live,
+    texture_drop: Option<std::path::PathBuf>,
+    pub mod_selection: crate::packages::Selection,
+    pub direct: u64,
+    // Optional host timings. They include queue and swapchain waits, not
+    // device timestamps. Extra cadence samples are counted on the same tick.
+    pub stages: Option<[u128; 4]>,
+    pub capture: Option<std::path::PathBuf>,
+    pub host_copy: u64,
+    events: sdl3::EventPump,
+    keyboard_active: bool,
+    pads: pads::Pads,
+    audio: Option<AudioStreamOwner>,
+    pub(crate) playback: Playback,
+    deadline: Instant,
+    fifo: bool,
+    cadence: Cadence,
+    fast: bool,
+    fast_draw: bool,
+    deck_play: bool,
+    unpaced: bool,
+    work_time: Duration,
+    present_time: Duration,
+    pub open_settings: bool,
+    prefs: crate::settings::Settings,
+    await_release: bool,
+    pub peek: bool,
+    pub inspect: bool,
+    pub pointer: Option<(f32, f32)>,
+    pub clicked: bool,
+    pub look: f32,
+    mouse_look: mido::camera::Capture,
+    pub motion: mido::camera::Motion,
+    pub mapper: bool,
+    pub mouse_held: bool,
+    pub presented: u64,
+    pub late: u64,
+    performance: Option<mido::performance::Panel>,
+    overlay_revision: u64,
+    _sdl: sdl3::Sdl,
+}
+pub type Layer<'a> = Option<Texture<'a>>;
+impl Desktop {
+    pub fn battle_menu(&self) -> bool {
+        self.prefs.battle_menu
+    }
+    pub fn free_camera(&self) -> bool {
+        self.prefs.camera.free_camera
+    }
+    pub fn new(o: &Options, renderer: presenter::Renderer) -> Result<Self> {
+        let sdl = sdl3::init()?;
+        let video = sdl.video()?;
+        let window = |vulkan: bool| -> Result<_> {
+            let mut builder = video.window("Masakado", 1280, (1280. / o.aspect).round() as u32);
+            builder.resizable().position_centered().high_pixel_density();
+            if vulkan {
+                builder.vulkan();
+            }
+            let initial = o.fullscreen && video.current_video_driver() == "wayland";
+            if initial {
+                builder.fullscreen();
+            }
+            let mut win = builder.build()?;
+            // The standalone executable has no asset directory. An unavailable
+            // window icon should never prevent the game from starting.
+            if let Ok(icon) =
+                sdl3::iostream::IOStream::from_bytes(include_bytes!("../scripts/masakado.png"))
+                    .and_then(|mut stream| sdl3::surface::Surface::load_png_io(&mut stream))
+            {
+                win.set_icon(icon);
+            }
+            if o.fullscreen && !initial {
+                win.set_fullscreen(true)?
+            }
+            Ok(win)
+        };
+        let (canvas, shared) = renderer.canvas(
+            video.current_video_driver(),
+            !o.console && crate::developer_env("READBACK").is_none(),
+            window,
+        )?;
+        let events = sdl.event_pump()?;
+        let pads = pads::Pads::new(&sdl, &o.data);
+        let mut playback = Playback::default();
+        let audio = playback
+            .open_audio(&sdl)
+            .map_err(|e| log::warn!("Audio unavailable: {e}"))
+            .ok();
+        if let Some(stream) = &audio {
+            stream.set_gain(o.prefs.gain())?;
+        }
+        let mut host = Self {
+            open_settings: false,
+            prefs: crate::settings::Settings {
+                interpolation: renderer != presenter::Renderer::Software && o.interpolate,
+                ..o.prefs
+            },
+            await_release: false,
+            canvas,
+            shared,
+            mod_selection: Default::default(),
+            live_textures: Default::default(),
+            texture_drop: None,
+            direct: 0,
+            stages: crate::developer_env("TIMING").map(|_| [0; 4]),
+            capture: None,
+            host_copy: 0,
+            events,
+            keyboard_active: false,
+            pads,
+            audio,
+            playback,
+            deadline: Instant::now(),
+            fifo: false,
+            cadence: Cadence::default(),
+            fast: false,
+            fast_draw: false,
+            deck_play: !o.console && o.replay.is_none() && crate::settings::steam_deck(),
+            unpaced: false,
+            work_time: Duration::ZERO,
+            present_time: Duration::ZERO,
+            peek: false,
+            inspect: false,
+            pointer: None,
+            clicked: false,
+            look: 0.,
+            mouse_look: Default::default(),
+            motion: Default::default(),
+            mapper: false,
+            mouse_held: false,
+            presented: 0,
+            late: 0,
+            performance: None,
+            overlay_revision: 0,
+            _sdl: sdl,
+        };
+        host.show_performance()?;
+        host.configure_pacing(o.frames != u64::MAX && crate::developer_env("UNPACED").is_some());
+        Ok(host)
+    }
+    /// Follow the setting, at startup and after each visit to the pause menu.
+    fn show_performance(&mut self) -> Result<()> {
+        if !self.prefs.performance {
+            self.performance = None;
+        } else if let Some(panel) = &mut self.performance {
+            panel.restart();
+        } else {
+            let gpu = self.shared.as_ref().map(|d| d.description());
+            self.performance = Some(mido::performance::Panel::new(
+                crate::ui::LATIN_FONT,
+                gpu.unwrap_or_default(),
+            )?);
+        }
+        if let Some(panel) = &mut self.performance {
+            panel.style(self.prefs.overlay.style);
+        }
+        Ok(())
+    }
+    pub fn gamepad(&self) -> Option<Legends> {
+        self.pads.legends().filter(|_| !self.keyboard_active)
+    }
+    pub fn poll(&mut self, aspect: f32, field: bool, attack: bool) -> Result<Option<InputState>> {
+        let mut reconnect = false;
+        self.clicked = false;
+        self.look = 0.;
+        let interact = field
+            && self.prefs.camera.free_camera
+            && self.prefs.bindings.field_interact()
+            && !self.await_release;
+        for event in self.events.poll_iter() {
+            self.keyboard_active = keyboard_active(&event, self.keyboard_active);
+            if let Some(id) = controller(&event) {
+                self.pads.used(id);
+            }
+            if self.mouse_look.event(&event, interact) {
+                continue;
+            }
+            match event {
+                Event::Quit { .. }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::F10),
+                    ..
+                } => return Ok(None),
+                Event::DropFile { filename, .. } => {
+                    self.texture_drop = Some(filename.into());
+                    self.open_settings = true;
+                }
+                Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => reconnect = true,
+                Event::KeyDown {
+                    keycode: Some(Keycode::F11),
+                    repeat: false,
+                    ..
+                } => {
+                    let w = self.canvas.window_mut();
+                    w.set_fullscreen(w.fullscreen_state() == sdl3::video::FullscreenType::Off)?;
+                }
+                Event::KeyDown {
+                    scancode: Some(Key::F6 | Key::AcBack),
+                    repeat: false,
+                    ..
+                } => self.open_settings = true,
+                // Android has a configurable shortcut. See GameActivity.
+                Event::GamepadButtonDown {
+                    button: Button::LeftStick,
+                    ..
+                } if !cfg!(target_os = "android") => self.open_settings = true,
+                Event::MouseMotion {
+                    mousestate, xrel, ..
+                } if mousestate.right() => {
+                    self.look += xrel;
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: sdl3::mouse::MouseButton::Left,
+                    ..
+                } => self.clicked = true,
+                _ => (),
+            }
+        }
+        if reconnect {
+            self.pads.connect()
+        }
+        let keys = self.events.keyboard_state();
+        let held = |key| keys.is_scancode_pressed(key);
+        let mut input = InputState::default();
+        let (buttons, mapper, mut x, mut y) = self.prefs.bindings.poll(
+            |k| held(k) && !(k == Key::E && self.mouse_look.owns_e()),
+            |b| self.pads.button(b),
+        );
+        input.buttons = buttons;
+        self.mapper = mapper;
+        let axis = |a| self.pads.axis(a);
+        if x == 0. && y == 0. {
+            x = axis(Axis::LeftX);
+            y = -axis(Axis::LeftY);
+        }
+        let len = x.hypot(y);
+        if len > 0.18 {
+            input.circle_x = x / len.max(1.);
+            input.circle_y = y / len.max(1.);
+        }
+        input.c_stick_x = axis(Axis::RightX);
+        input.c_stick_y = -axis(Axis::RightY);
+        self.inspect = held(Key::F1) || axis(Axis::TriggerRight) > 0.5;
+        let alt = held(Key::LAlt) || held(Key::RAlt);
+        self.peek = (held(Key::Tab) && !alt) || axis(Axis::TriggerLeft) > 0.5;
+        let mouse = self.events.mouse_state();
+        self.mouse_held = mouse.left();
+        let rect = viewport(self.canvas.window().size(), aspect);
+        let (x, y) = ((mouse.x() - rect.x) / rect.w, (mouse.y() - rect.y) / rect.h);
+        self.look = if mouse.right() && self.canvas.window().has_input_focus() {
+            self.look * 1280. / rect.w
+        } else {
+            0.
+        };
+        self.pointer = ((0.0..1.).contains(&x) && (0.0..1.).contains(&y)).then_some((x, y));
+        if self.peek && (mouse.left() || self.clicked) {
+            let area = viewport(self.canvas.window().size(), 4. / 3.);
+            let x = (mouse.x() - area.x) / area.w;
+            let y = (mouse.y() - area.y) / area.h;
+            if (0.0..1.).contains(&x) && (0.0..1.).contains(&y) {
+                input.touch = Some(((x * 320.) as u16, (y * 240.) as u16))
+            }
+        }
+        let available = field
+            && !self.await_release
+            && !self.open_settings
+            && !self.peek
+            && !self.inspect
+            && !mapper
+            && !buttons.contains(Pad::Y)
+            && !alt
+            && input.c_stick_x.hypot(input.c_stick_y) <= 0.18
+            && self.gamepad().is_none();
+        let (motion, pressed) = self.mouse_look.finish(
+            self.canvas.window(),
+            &self._sdl.mouse(),
+            self.prefs.camera,
+            available,
+            attack,
+        );
+        self.motion = motion;
+        input.buttons |= pressed;
+        if motion.captured {
+            self.pointer = None;
+            self.clicked = false;
+            self.mouse_held = false;
+        }
+        if self.fifo
+            && !self.await_release
+            && (!input.buttons.is_empty()
+                || input.touch.is_some()
+                || input.circle_x.abs().max(input.circle_y.abs()) > 0.4)
+        {
+            self.playback.navigating = 4;
+        }
+        if self.await_release {
+            self.await_release = !input.buttons.is_empty()
+                || self.mouse_held
+                || self.mapper
+                || self.inspect
+                || self.peek
+                || input.circle_x != 0.
+                || input.circle_y != 0.;
+            self.look = 0.;
+            self.mouse_held = false;
+            self.clicked = false;
+            self.mapper = false;
+            self.inspect = false;
+            self.peek = false;
+            return Ok(Some(InputState::default()));
+        }
+        Ok(Some(input))
+    }
+    // Only explicit diagnostic frames can block on reading back SDL.
+    // Sample the final renderer target before presentation, including HUD.
+    fn read_capture(&mut self) -> Result<()> {
+        let Some(path) = self.capture.take() else {
+            return Ok(());
+        };
+        let began = Instant::now();
+        let image = self
+            .canvas
+            .read_pixels(None)?
+            .convert_format(PixelFormat::RGBA32)?;
+        let (w, h) = (image.width(), image.height());
+        let pitch = image.pitch() as usize;
+        let rgba = image.with_lock(|b| {
+            b.chunks_exact(pitch)
+                .flat_map(|row| row[..w as usize * 4].iter().copied())
+                .collect()
+        });
+        crate::save(&path, &(std::sync::Arc::new(rgba), w, h))?;
+        // Readback and encoding must not raise the adaptive render budget.
+        if let Some(started) = &mut self.playback.started {
+            *started += began.elapsed();
+        }
+        Ok(())
+    }
+    pub fn compose<'a>(
+        &mut self,
+        s: &mut zakuro_core::System,
+        creator: &'a TextureCreator<WindowContext>,
+        pictures: &mut Pictures<'a>,
+        ui: Option<&crate::ui::Ui>,
+        aspect: f32,
+        extra: bool,
+    ) -> Result<bool> {
+        if self.shared.is_none() {
+            return Ok(false);
+        }
+        let dst = viewport(self.canvas.output_size()?, aspect);
+        let regions = ui.map(crate::ui::Ui::regions).unwrap_or_default();
+        // Keep a rearranged sheet in guest pixels until SDL places its
+        // individual regions. Otherwise compose straight to the drawable.
+        let (w, h) = if regions.is_empty() {
+            presenter::pixel_size(dst)
+        } else {
+            let scale = s.gpu.scale();
+            (400 * scale, 240 * scale)
+        };
+        // Only a 1:1 HUD can share the scene pass. Scale the premultiplied
+        // overlay separately at other sizes, retaining its logical hit areas.
+        let separate = !regions.is_empty() || (w, h) != crate::ui::extent(aspect);
+        let begin = self.stages.map(|_| Instant::now());
+        let pixels = {
+            let ui = if separate { None } else { ui };
+            let target = presenter::target(
+                &mut self.canvas,
+                &self.shared,
+                creator,
+                &mut pictures.composed,
+                (w, h),
+            )?;
+            let [cw, ch] = ui.map_or([0, 0], |v| [v.layer().width(), v.layer().height()]);
+            let params = zakuro_gpu::DisplayParams {
+                target,
+                size: [w, h],
+                canvas: [cw, ch],
+                pixels: ui.map_or(&[][..], |u| u.layer().data()),
+                revision: ui.map_or(0, |u| u.revision),
+                offset: [
+                    (w - cw) as f32 * 0.5,
+                    (h - ch) as f32 * 0.5 + ui.map_or(0, |u| u.battle_inset()) as f32,
+                ],
+                gap: 0.,
+                column_gap: [0.; 2],
+                opacity: 1.,
+                style: 0,
+                mask: 0,
+                gain: 1.,
+                sharpness: 0.,
+                damage: ui.and_then(|v| v.damage.as_ref().map(|a| a.as_slice())),
+            };
+            s.display_top(&params)?
+        };
+        let copied = begin.map(|_| Instant::now());
+        let Some(rgba) = pixels else { return Ok(false) };
+        let frame = pictures.composed.as_mut().ok_or("Missing Vulkan texture")?;
+        if rgba.is_empty() {
+            self.direct += 1
+        } else {
+            frame.finish();
+            frame.texture.update(None, rgba, w as usize * 4)?;
+            self.host_copy += 1
+        }
+        self.canvas.set_draw_color(Color::RGB(0, 0, 0));
+        self.canvas.clear();
+        self.draw_scene(&frame.texture, dst, &regions)?;
+        if let Some(ui) = ui.filter(|_| separate) {
+            std::mem::swap(&mut pictures.details_revision, &mut self.overlay_revision);
+            let res = self.draw_layer(creator, &mut pictures.details, ui, dst);
+            std::mem::swap(&mut pictures.details_revision, &mut self.overlay_revision);
+            res?;
+        }
+        if let (Some(t), Some(begin), Some(copied)) = (&mut self.stages, begin, copied) {
+            t[0] += copied.duration_since(begin).as_micros();
+            t[1] += copied.elapsed().as_micros();
+            t[2] += u128::from(extra);
+            t[3] = ui.map_or(0, |u| u.revision.into());
+        }
+        if extra {
+            self.deadline += self.cadence.consume();
+        }
+        self.read_capture()?;
+        self.draw_performance(creator, &mut pictures.performance)?;
+        self.present();
+        Ok(true)
+    }
+    pub fn draw<'a>(
+        &mut self,
+        creator: &'a TextureCreator<WindowContext>,
+        layer: &mut Layer<'a>,
+        overlay: &mut Layer<'a>,
+        performance: &mut Layer<'a>,
+        ui: Option<&crate::ui::Ui>,
+        pixels: &[u8],
+        w: u32,
+        h: u32,
+        aspect: f32,
+    ) -> Result<()> {
+        if layer.as_ref().is_none_or(|t| {
+            let q = t.query();
+            (q.width, q.height) != (w, h)
+        }) {
+            *layer = Some(creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?);
+        }
+        let t = layer.as_mut().unwrap();
+        t.update(None, pixels, w as usize * 4)?;
+        let dst = viewport(self.canvas.output_size()?, aspect);
+        self.canvas.set_draw_color(Color::RGB(0, 0, 0));
+        self.canvas.clear();
+        self.draw_scene(t, dst, &ui.map(crate::ui::Ui::regions).unwrap_or_default())?;
+        if let Some(ui) = ui {
+            self.draw_layer(creator, overlay, ui, dst)?;
+        }
+        self.read_capture()?;
+        self.draw_performance(creator, performance)?;
+        self.present();
+        Ok(())
+    }
+    /// Captures are already read, so the panel never appears in them.
+    fn draw_performance<'a>(
+        &mut self,
+        creator: &'a TextureCreator<WindowContext>,
+        layer: &mut Layer<'a>,
+    ) -> Result<()> {
+        if let Some(panel) = &mut self.performance {
+            #[cfg(target_os = "android")]
+            if let Some(rows) = crate::sensors::take(&self.prefs.overlay) {
+                panel.show(rows);
+            }
+            panel.draw(&mut self.canvas, creator, layer)?;
+        }
+        Ok(())
+    }
+    fn draw_scene(
+        &mut self,
+        tex: &Texture<'_>,
+        dst: FRect,
+        regions: &[crate::ui::Region],
+    ) -> Result<()> {
+        if regions.is_empty() {
+            self.canvas.copy(tex, None, dst)?;
+            return Ok(());
+        }
+        let size = tex.query();
+        let k = (dst.w / 1280.).min(dst.h / 720.);
+        for region in regions {
+            let [sx, sy, sw, sh] = region.source.map(|i| i as f32);
+            let [x, y, w, h] = region.dest.map(|i| i as f32);
+            let (u, v) = (size.width as f32 / 400., size.height as f32 / 240.);
+            let src = FRect::new(sx * u, sy * v, sw * u, sh * v);
+            let rect = FRect::new(
+                dst.x + dst.w * 0.5 + (x - 640.) * k,
+                dst.y + dst.h * 0.5 + (y - 360.) * k,
+                w * k,
+                h * k,
+            );
+            self.canvas.copy(tex, src, rect)?;
+        }
+        Ok(())
+    }
+    fn draw_layer<'a>(
+        &mut self,
+        creator: &'a TextureCreator<WindowContext>,
+        overlay: &mut Layer<'a>,
+        ui: &crate::ui::Ui,
+        dst: FRect,
+    ) -> Result<()> {
+        let layer = ui.layer();
+        let (cw, ch) = (layer.width(), layer.height());
+        if overlay.as_ref().is_none_or(|tex| {
+            let q = tex.query();
+            (q.width, q.height) != (cw, ch)
+        }) {
+            self.overlay_revision = 0;
+            let tex = creator.create_texture_streaming(PixelFormat::RGBA32, cw, ch)?;
+            // tiny-skia stores premultiplied color. The SDL renderer and
+            // texture are live on this thread for the entire call.
+            if !unsafe {
+                sdl3::sys::render::SDL_SetTextureBlendMode(
+                    tex.raw(),
+                    sdl3::sys::blendmode::SDL_BLENDMODE_BLEND_PREMULTIPLIED,
+                )
+            } {
+                return Err(sdl3::get_error().into());
+            }
+            *overlay = Some(tex);
+        }
+        let tex = overlay.as_mut().unwrap();
+        if self.overlay_revision != ui.revision {
+            if let Some([[x, y, r, b]]) = ui
+                .damage
+                .filter(|_| self.overlay_revision.wrapping_add(1) == ui.revision)
+            {
+                let start = (y * cw + x) as usize * 4;
+                tex.update(
+                    sdl3::rect::Rect::new(x as i32, y as i32, r - x, b - y),
+                    &layer.data()[start..],
+                    cw as usize * 4,
+                )?;
+            } else {
+                tex.update(None, layer.data(), cw as usize * 4)?;
+            }
+            self.overlay_revision = ui.revision;
+        }
+        let k = (dst.w / 1280.).min(dst.h / 720.);
+        let rect = FRect::new(
+            dst.x + dst.w / 2. - cw as f32 * 0.5 * k,
+            dst.y + dst.h / 2. - (ch as f32 * 0.5 - ui.battle_inset() as f32) * k,
+            cw as f32 * k,
+            ch as f32 * k,
+        );
+        self.canvas.copy(tex, None, rect)?;
+        Ok(())
+    }
+}
+// Switching devices is presentation-only. A small stick drift or synthetic
+// cursor motion from the compositor must not change every key in the HUD.
+fn keyboard_active(event: &Event, previous: bool) -> bool {
+    match event {
+        // The Android menu answers with these. Nobody pressed a key.
+        Event::KeyDown {
+            scancode: Some(Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::AcBack),
+            ..
+        } if cfg!(target_os = "android") => previous,
+        Event::KeyDown { repeat: false, .. } | Event::MouseButtonDown { .. } => true,
+        Event::MouseMotion { xrel, yrel, .. } if xrel.abs() + yrel.abs() > 2. => true,
+        Event::GamepadButtonDown { .. } => false,
+        Event::GamepadAxisMotion { value, .. } if value.unsigned_abs() >= 8192 => false,
+        _ => previous,
+    }
+}
+/// The controller behind a deliberate input, not a drifting stick.
+fn controller(event: &Event) -> Option<sdl3::joystick::JoystickId> {
+    match event {
+        Event::GamepadButtonDown { which, .. } => Some(*which),
+        Event::GamepadAxisMotion { which, value, .. } if value.unsigned_abs() >= 17000 => {
+            Some(*which)
+        }
+        _ => None,
+    }
+}
+
+// Dagda's positional bindings and physical button legends are independent.
+// Always look up the position used by poll(), including on a hotplug.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Legends([&'static str; 4]);
+impl Default for Legends {
+    fn default() -> Self {
+        Self(["A", "B", "X", "Y"])
+    }
+}
+impl Legends {
+    fn read(p: &Gamepad) -> Self {
+        use sdl3::gamepad::ButtonLabel as Label;
+        let mut l = Self::default();
+        for (i, b) in [Button::South, Button::East, Button::West, Button::North]
+            .into_iter()
+            .enumerate()
+        {
+            l.0[i] = match p.button_label_for_gamepad_type(b) {
+                Label::A => "A",
+                Label::B => "B",
+                Label::X => "X",
+                Label::Y => "Y",
+                Label::Cross => "×",
+                Label::Circle => "O",
+                Label::Square => "Sq",
+                Label::Triangle => "Tri",
+                _ => l.0[i],
+            };
+        }
+        l
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn physical_labels_follow_the_polled_position() {
+        let layout = bindings::Bindings::default();
+        for (guest, button, keyboard, deck) in [
+            (Pad::X, Button::North, "X", "Y"),
+            (Pad::Y, Button::West, "Y", "X"),
+            (Pad::A, Button::South, "Enter", "A"),
+            (Pad::B, Button::East, "Esc", "B"),
+        ] {
+            assert_eq!(layout.poll(|_| false, |b| b == button).0, guest);
+            assert_eq!(layout.legend(guest, None), keyboard);
+            assert_eq!(layout.legend(guest, Some(Legends::default())), deck);
+        }
+        assert_eq!(
+            layout.legend(Pad::X, Some(Legends(["B", "A", "Y", "X"]))),
+            "X"
+        );
+    }
+}

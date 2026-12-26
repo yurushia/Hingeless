@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/background" android:orientation="vertical" android:paddingStart="28dp" android:paddingTop="24dp" android:paddingEnd="28dp" android:paddingBottom="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginEnd="12dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageButton android:id="@+id/back" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/row" android:contentDescription="Back" android:focusable="false" android:src="@drawable/ic_back" />
+        <TextView android:id="@+id/heading" style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:accessibilityHeading="true" android:singleLine="true" />
+        <TextView android:id="@+id/hint" style="@style/Muted" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="32dp" android:layout_weight="1" android:ellipsize="end" android:gravity="end" android:maxLines="2" />
+        <Button android:id="@+id/play" style="@style/Play" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginStart="20dp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="14dp" android:layout_weight="1" android:baselineAligned="false" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/tabs" android:layout_width="204dp" android:layout_height="match_parent" android:layout_marginEnd="32dp" android:orientation="vertical" android:visibility="gone" />
+        <ScrollView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:fadingEdgeLength="24dp" android:requiresFadingEdge="vertical" android:scrollbars="none">
+            <LinearLayout android:id="@+id/groups" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+    <TextView android:id="@+id/keys" style="@style/Muted" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical|end" android:paddingEnd="12dp" android:singleLine="true" />
+</LinearLayout>

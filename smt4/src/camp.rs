@@ -1,0 +1,779 @@
+//! The live Camp command hierarchy and party/stock preview share the same
+//! controller. G orders the cards, S owns their current vitals and membership.
+use crate::{
+    game::{ptr, string, Action, View},
+    pages::{byte, half, party, unit, Hero},
+    stock::Stock,
+};
+use zakuro_core::memory::Memory;
+
+mod skills;
+use skills::{field_skill, skill_window};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Camp {
+    pub members: Vec<(usize, Hero)>,
+    pub escort: Option<crate::battle::Partner>,
+    pub stock: Stock,
+    pub relics_empty: bool,
+    pub loadout: Vec<Option<crate::shop::Item>>,
+    pub reserves: Vec<Option<Hero>>,
+    pub labels: Vec<String>,
+    pub row: usize,
+    pub help: String,
+    pub parent: &'static str,
+    pub macca: u32,
+    pub keys: Vec<Action>,
+}
+fn commands(
+    section: u32,
+    parent: u32,
+    count: u32,
+) -> Option<(&'static str, &'static [&'static str])> {
+    // Closing Stock Sort leaves its task number in the section field
+    // until another command is opened. The cursor is already on the root.
+    let section = if section == 42 { 0 } else { section };
+    Some(match (section, parent, count) {
+        (0 | 3 | 5 | 20, _, 8) => (
+            "Camp",
+            &[
+                "Skill",
+                "Item",
+                "Stock",
+                "Equip",
+                "Status",
+                "Quest",
+                "Mido",
+                "Burroughs",
+            ],
+        ),
+        (0 | 20, _, 7) | (3, 1 | 2 | 4..=6, 7) => (
+            "Camp",
+            &[
+                "Skill",
+                "Item",
+                "Stock",
+                "Equip",
+                "Status",
+                "Quest",
+                "Burroughs",
+            ],
+        ),
+        (0, _, 5) => ("Camp", &["Skill", "Item", "Equip", "Status", "Burroughs"]),
+        (3 | 5, 3, 5) => (
+            "Equip",
+            &["Sword", "Head", "Upper Body", "Lower Body", "Accessory"],
+        ),
+        (3 | 5, 3, 7) => ("Equip", &crate::shop::GEAR),
+        (3 | 5, 5, 2) => ("Quest", &["Main", "Challenge"]),
+        (3 | 5, 1, 3) => ("Item", &["Expendable", "Relic", "Valuable"]),
+        (3 | 20 | 24 | 25, 2, 2) => ("Stock", &["Summon", "Delete"]),
+        // The section is the preceding task. App and StreetPass return
+        // directly to the selected row, without reopening the root.
+        (3 | 5 | 34 | 52, 7, 5) => (
+            "Burroughs",
+            &["Save", "Load", "App", "StreetPass", "Play Log"],
+        ),
+        (3 | 5 | 34, 6 | 7, 4) => ("Burroughs", &["Save", "Load", "App", "Play Log"]),
+        (3 | 5, 4 | 6 | 7, 3) => ("Burroughs", &["Save", "Load", "Play Log"]),
+        _ => return None,
+    })
+}
+// The guest rejects A without opening a list when this bank is empty.
+// The list cursor and its count are only refreshed after a successful open.
+const RELIC_QTY: u32 = 0x9fe0;
+const RELIC_CAPACITY: u32 = 200;
+fn relics_empty(mut read: impl FnMut(u32) -> Option<u32>) -> bool {
+    // Each word covers two u16 quantities. Unknown memory must not disable a command.
+    (0..RELIC_CAPACITY / 2).all(|i| read(RELIC_QTY + 4 * i) == Some(0))
+}
+
+impl Camp {
+    pub fn empty_relic_selected(&self) -> bool {
+        self.relics_empty && self.labels.get(self.row).is_some_and(|s| s == "Relic")
+    }
+
+    pub fn targeting(&self) -> bool {
+        matches!(self.parent, "Use skill" | "Use item")
+    }
+
+    pub fn tag(&self) -> (&'static str, usize) {
+        if let Some(row) = self.stock.sort {
+            return ("stock_sort", row);
+        }
+        let selected = self.stock.selected.map_or(self.row, |x| x.index());
+        match self.parent {
+            "Burroughs" => ("burroughs", self.row),
+            "Quest" => ("camp_quest", self.row),
+            "Item" => ("camp_item", self.row),
+            "Equip" => ("camp_equip", self.row),
+            "Stock" => ("camp_stock", self.row),
+            "Summon" => ("summon", selected),
+            "Use item" => ("recipient", selected),
+            "Use skill" => ("skill_recipient", selected),
+            _ => ("camp", self.row),
+        }
+    }
+    pub fn read(m: &Memory) -> Option<View> {
+        let c = ptr(m, 0x43da90)?;
+        let mode = m.plain_read32(c + 0x18)?;
+        // The byte three places after the parent is the child cursor.
+        // Reading the whole word loses the command rail on its second row.
+        let parent_id = u32::from(byte(m, c + 0x9c)?);
+        let section = m.plain_read32(c + 0x24)?;
+        let root = ptr(m, 0x43da2c)?;
+        // Returning from Have, the old All/Back strip outlives the sheet.
+        if (mode, section) == (4, 21) && m.plain_read32(c + 0x20)? == 14 {
+            return Skills::read(m, c, ptr(m, 0x43e2ac)?, root, mode).map(View::Skills);
+        }
+        if parent_id == 3 && matches!((mode, section), (4, 6) | (5 | 40, 26)) {
+            let mut gear = crate::shop::Shop::equipment(m, c, false)?;
+            gear.tag = "equipment_transition";
+            gear.keys.clear();
+            return Some(View::Shop(gear));
+        }
+        if !matches!(
+            mode,
+            6 | 10 | 11 | 12 | 13 | 14 | 15 | 21 | 24 | 26 | 41 | 42
+        ) || ptr(m, 0x44de2c).is_some()
+        {
+            return None;
+        }
+        if parent_id == 3 && (mode == 26 || mode == 41 && section == 26) {
+            return crate::shop::Shop::equipment(m, c, mode == 41).map(View::Shop);
+        }
+        if parent_id == 1
+            && (matches!(mode, 10 | 12 | 13) || mode == 41 && matches!(section, 10 | 12 | 13))
+        {
+            return Inventory::read(m, c, ptr(m, 0x43e2ac)?).map(View::Inventory);
+        }
+        if matches!(mode, 14 | 21 | 41) {
+            return Skills::read(m, c, ptr(m, 0x43e2ac)?, root, mode).map(View::Skills);
+        }
+        let strip = byte(m, root + 0x10)?;
+        if strip != 2 && !(matches!(mode, 6 | 42) && strip == 1) && !matches!(mode, 11 | 15) {
+            return None;
+        }
+        let s = ptr(m, 0x43e2ac)?;
+        let g = ptr(m, 0x43dcf0)?;
+        let stock = Stock::read(g, s, ptr(m, 0x43dd24), mode, |a| m.plain_read32(a))?;
+        if mode == 6 && stock.phase == 0 && section != 5 {
+            return None;
+        }
+        let (parent, labels, row) = match (mode, section) {
+            (6, section) | (42, section @ 6) => {
+                let (name, labels) = commands(
+                    if mode == 42 { 0 } else { section },
+                    parent_id,
+                    m.plain_read32(c + 0x6c)?,
+                )?;
+                let row = m.plain_read32(c + 0x7c)? as usize;
+                if row >= labels.len() {
+                    return None;
+                }
+                (
+                    name,
+                    labels.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
+                    row,
+                )
+            }
+            (24, 22) => ("Summon", vec![], 0),
+            (11, 5) => ("Use item", vec![], 0),
+            (15, 5) => ("Use skill", vec![], 0),
+            _ => return None,
+        };
+        let mut help = string(m, root + 0x4d0, 64)?;
+        let extra = string(m, root + 0x510, 64)?;
+        if !extra.is_empty() {
+            help.push('\n');
+            help.push_str(&extra);
+        }
+        // While the sort grid opens, the guest retains the previous
+        // command description until it publishes the new button strip.
+        if stock.sort.is_some() && strip != 2 {
+            help.clear();
+        }
+        if mode == 11 && stock.sort.is_none() {
+            if let Some(items) = Inventory::read(m, c, s) {
+                help = items.help;
+            }
+        }
+        if mode == 15 && stock.sort.is_none() {
+            let (start, row, _, _) = skill_window(|offset| m.plain_read32(c + offset))?;
+            let FieldSkill { caster, entry, .. } = field_skill(m, c, s, start + row)?;
+            let desc = crate::battle::skill_help(m, entry.id?).unwrap_or_default();
+            help = format!(
+                "{}    {}    {}\n{}",
+                caster.name,
+                entry.name,
+                entry.detail,
+                desc.replace('\n', "    ")
+            );
+        }
+        if help.is_empty() && mode == 6 && section != 42 {
+            return None;
+        }
+        let keys =
+            if matches!(stock.phase, 0 | 19 | 20) || matches!(mode, 11 | 15 | 42) && strip != 2 {
+                Vec::new()
+            } else {
+                match crate::game::read_actions(m, mode == 6) {
+                    Some(View::Actions(a)) => a,
+                    _ => Vec::new(),
+                }
+            };
+        let mut reserves = Vec::with_capacity(stock.capacity);
+        for id in &stock.order {
+            reserves.push(id.and_then(|i| unit(m, s, i)));
+        }
+        let members = party(m)?;
+        // When browsing a unit the two global text buffers retain the
+        // previous submenu or sort description. Use the selected record.
+        if mode == 24 && stock.sort.is_none() && keys.iter().any(|a| a.1 == "Profile") {
+            let unit = match stock.selected {
+                Some(crate::stock::Cell::Stock(i)) => reserves.get(i).and_then(Option::as_ref),
+                Some(crate::stock::Cell::Party(i)) => {
+                    members.iter().find(|(pos, _)| *pos == i).map(|v| &v.1)
+                }
+                _ => None,
+            };
+            help = unit.map_or_else(String::new, |h| {
+                format!(
+                    "{}    Lv.{}\nHP  {}/{}       MP  {}/{}",
+                    h.name, h.level, h.hp, h.max_hp, h.mp, h.max_mp
+                )
+            });
+        }
+        let relics_empty = parent == "Item" && relics_empty(|offset| m.plain_read32(s + offset));
+        Some(View::Camp(Self {
+            relics_empty,
+            members,
+            escort: crate::battle::Partner::escort(m, s),
+            stock,
+            reserves,
+            loadout: if parent == "Equip" {
+                crate::shop::slots(labels.len())?
+                    .iter()
+                    .map(|&k| crate::shop::Item::equipped(m, s, k))
+                    .collect()
+            } else {
+                vec![]
+            },
+            labels,
+            row,
+            help,
+            parent,
+            macca: m.plain_read32(s + 0x8c)?,
+            keys,
+        }))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_relic_hint_requires_the_entire_quantity_bank() {
+        assert!(relics_empty(|offset| (0x9fe0..0xa170)
+            .contains(&offset)
+            .then_some(0)));
+        for (offset, value) in [(0x9fe0, Some(1)), (0xa16c, Some(1 << 16)), (0xa000, None)] {
+            assert!(!relics_empty(|at| if at == offset {
+                value
+            } else {
+                Some(0)
+            }));
+        }
+    }
+    #[test]
+    fn field_skill_scroll_reaches_the_last_record_and_wraps() {
+        let window = |values: [u32; 4]| {
+            skill_window(|offset| values.get(((offset - 0x1f4) / 4) as usize).copied())
+        };
+        assert_eq!(window([10, 10, 0, 0]), Some((0, 0, 10, 10)));
+        assert_eq!(window([11, 14, 9, 2]), Some((2, 9, 11, 14)));
+        assert_eq!(window([11, 14, 10, 3]), Some((3, 10, 11, 14)));
+        assert_eq!(window([11, 14, 0, 0]), Some((0, 0, 11, 14)));
+        for bad in [
+            [0, 14, 0, 0],
+            [11, 14, 11, 3],
+            [11, 14, 0, 4],
+            [11, 14, 0, u32::MAX],
+            [12, 14, 1, 0],
+            [11, 201, 0, 0],
+        ] {
+            assert_eq!(window(bad), None);
+        }
+    }
+    #[test]
+    fn field_cures_follow_stock_and_current_conditions() {
+        let mut group = Patients::default();
+        assert!(!group.accepts(true, false, 0));
+        assert!(!group.accepts(true, false, 1));
+        assert!(group.accepts(false, false, 0)); // Estoma Sword
+        group.conditions = 0x200;
+        assert!(group.accepts(false, false, 21)); // Sick alone, Posumudi
+        assert!(group.accepts(false, false, 9));
+        assert!(group.accepts(true, false, 12)); // Salvation with full HP
+        group.conditions = 0x20;
+        assert!(!group.accepts(false, false, 9));
+        assert!(group.accepts(false, false, 21));
+        group.conditions = 0;
+        group.spent = true;
+        assert!(!group.accepts(false, false, 21));
+        assert!(group.accepts(true, true, 0));
+        group.fallen = true;
+        assert!(group.accepts(true, false, 1));
+        assert!(!group.accepts(true, false, 0));
+    }
+
+    #[test]
+    fn sort_return_uses_the_unlocked_camp_rail_even_with_a_stale_parent() {
+        for count in [5, 7, 8] {
+            assert_eq!(commands(42, 3, count), commands(0, 0, count));
+        }
+    }
+
+    #[test]
+    fn equip_slots_and_return_to_camp() {
+        assert_eq!(commands(3, 3, 5).unwrap().1[1], "Head");
+        assert_eq!(commands(5, 3, 5).unwrap().0, "Equip");
+        assert_eq!(commands(3, 3, 8).unwrap().1[3], "Equip");
+        assert_eq!(commands(20, 4, 8).unwrap().1[4], "Status");
+        assert_eq!(commands(20, 2, 2).unwrap().1[1], "Delete");
+        assert_eq!(commands(25, 2, 2), commands(3, 2, 2));
+        for n in [5, 7] {
+            let labels = commands(3, 3, n).unwrap().1;
+            for (&label, &slot) in labels.iter().zip(crate::shop::slots(n as usize).unwrap()) {
+                assert_eq!(label, crate::shop::GEAR[slot]);
+            }
+        }
+    }
+    #[test]
+    fn equipment_shows_gun_coverage_and_ammo_attribute() {
+        assert_eq!(gun_range(1, 0x11), Some(("All", "1".into())));
+        assert_eq!(gun_range(0, 0x11), Some(("Single", "1".into())));
+        assert_eq!(gun_range(6, 0x42), Some(("Multi", "2~4".into())));
+        assert_eq!(weapon_element(0x0010001d), Some("Gun"));
+        assert_eq!(weapon_element(0x00200022), Some("Fire"));
+        assert_eq!(weapon_element(88), Some("Phys"));
+    }
+    #[test]
+    fn weapon_hit_counts_use_both_nibbles() {
+        assert_eq!(hit_range(0x11).as_deref(), Some("1"));
+        assert_eq!(hit_range(0x31).as_deref(), Some("1~3"));
+        assert_eq!(hit_range(0x13), None);
+    }
+    #[test]
+    fn mido_unlock_moves_burroughs_without_hiding_the_root() {
+        let before = commands(0, 0, 7).unwrap().1;
+        let after = commands(0, 0, 8).unwrap().1;
+        assert_eq!(before[6], "Burroughs");
+        assert_eq!(&after[6..], &["Mido", "Burroughs"]);
+        assert_eq!(commands(3, 6, 8).unwrap().1, after);
+        for row in [0, 7, 6] {
+            assert_eq!(commands(5, row, 8).unwrap().1, after);
+        }
+        assert_eq!(commands(3, 7, 4), commands(3, 6, 4));
+    }
+    #[test]
+    fn streetpass_moves_play_log_without_replacing_the_equipment_menu() {
+        for section in [3, 5, 34, 52] {
+            let (name, list) = commands(section, 7, 5).unwrap();
+            assert_eq!(name, "Burroughs");
+            assert_eq!(list, ["Save", "Load", "App", "StreetPass", "Play Log"]);
+        }
+        for section in [3, 5, 34] {
+            assert_eq!(commands(section, 7, 4).unwrap().1[3], "Play Log");
+        }
+    }
+    #[test]
+    fn parent_disambiguates_three_command_children() {
+        assert_eq!(commands(3, 3, 5).unwrap().0, "Equip");
+        assert_eq!(commands(5, 1, 3), commands(3, 1, 3));
+        assert_eq!(commands(5, 5, 2), commands(3, 5, 2));
+        assert_eq!(commands(3, 1, 3).unwrap().1[0], "Expendable");
+        assert_eq!(commands(3, 6, 3).unwrap().1[0], "Save");
+        assert_eq!(commands(3, 2, 2).unwrap().1[0], "Summon");
+        assert!(commands(3, 0, 3).is_none());
+    }
+}
+
+// Weapon damage uses the high bits of the power word. The byte at
+// +96 is not the ammo attribute (even FMJ has 7 there).
+fn weapon_element(power: u32) -> Option<&'static str> {
+    crate::battle::damage_element((power >> 20) & 31)
+}
+
+fn weapon_target(target: u8) -> Option<(&'static str, &'static str)> {
+    Some(match target {
+        0 => ("1 enemy", "Single"),
+        1 => ("All enemies", "All"),
+        6 => ("Multi-enemies", "Multi"),
+        _ => return None,
+    })
+}
+
+pub(crate) fn gun_range(target: u8, packed: u8) -> Option<(&'static str, String)> {
+    Some((weapon_target(target)?.1, hit_range(packed)?))
+}
+
+fn hit_range(packed: u8) -> Option<String> {
+    let (min, max) = (packed & 15, packed >> 4);
+    if min == 0 || min > max {
+        return None;
+    }
+    Some(if min == max {
+        min.to_string()
+    } else {
+        format!("{min}~{max}")
+    })
+}
+// ItemHelpMess stores the English USA descriptions as two-byte characters.
+// Read the displayed template and replace the target and inventory limit.
+pub(crate) fn description(m: &Memory, id: u32, record: u32) -> Option<String> {
+    let file = ptr(m, 0x493830 + 15 * 16)?;
+    let size = m.plain_read32(0x493834 + 15 * 16)?;
+    if m.plain_read32(file + 4)? != u32::from_le_bytes(*b"MSG2")
+        || m.plain_read32(file + 20)? != 32
+        || id >= m.plain_read32(file + 16)?
+    {
+        return None;
+    }
+    let e = file + 32 + 16 * id;
+    if m.plain_read32(e)? != id {
+        return None;
+    }
+    let len = m.plain_read32(e + 4)?;
+    let off = m.plain_read32(e + 8)?;
+    if !(2..=512).contains(&len) || off.checked_add(len)? > size {
+        return None;
+    }
+    let mut out = String::new();
+    let mut idx = 0;
+    let start = file.checked_add(off)?;
+    let mut run = 0;
+    while idx + 1 < len {
+        let code = half(m, start + idx)?.swap_bytes();
+        if code >= 0xf800 {
+            if idx > run {
+                out.push_str(&string(m, start + run, (idx - run) as usize)?);
+            }
+            match code {
+                0xffff => break,
+                0xf801 => out.push('\n'),
+                0xf87d if idx + 4 <= len => {
+                    idx += 2;
+                    match half(m, start + idx)? {
+                        0 if id <= 60 => {
+                            let skill = half(m, record + 98)?;
+                            if skill != 0 {
+                                let flags = crate::battle::skill_flags(m, skill as u32)?;
+                                out.push_str(
+                                    *["1 enemy", "all enemies", "1 ally", "all allies", "self"]
+                                        .get((flags >> 5) as usize)?,
+                                );
+                            } else if byte(m, record + 106)? & 128 != 0 {
+                                out.push_str("all allies")
+                            } else {
+                                out.push_str("1 ally")
+                            }
+                        }
+                        1 if id <= 60 => out.push_str(&byte(m, record + 113)?.to_string()),
+                        code @ 7..=11 if (61..=830).contains(&id) => {
+                            let value = byte(m, record + 97 + u32::from(code - 7))? as i8;
+                            if value == 0 {
+                                out.push_str("±0")
+                            } else {
+                                out.push_str(&format!("{value:+}"))
+                            }
+                        }
+                        12 if (61..=830).contains(&id) => {
+                            let mut effects = vec![];
+                            let names = [
+                                "Phys", "Gun", "Fire", "Ice", "Elec", "Force", "Light", "Dark",
+                            ];
+                            for (value, name) in [(0x17ce, "Resist"), (0x0832, "Weak")] {
+                                for (i, element) in names.iter().enumerate() {
+                                    if half(m, record + 116 + 2 * i as u32)? == value {
+                                        effects.push(format!("{element} {name}"))
+                                    }
+                                }
+                            }
+                            if effects.is_empty() {
+                                return None;
+                            }
+                            out.push_str(&effects.join("    "));
+                        }
+                        13 if id == 661 => out.push_str("None"),
+                        code @ 2..=6 if (61..=830).contains(&id) => {
+                            // Equipment uses a separate 168-byte item record.
+                            if u32::from(half(m, record + 80)?) != id {
+                                return None;
+                            }
+                            match code {
+                                2 => out.push_str(&half(m, record + 84)?.to_string()),
+                                3 => out.push_str(&hit_range(byte(m, record + 88)?)?),
+                                4 => out.push_str(weapon_element(m.plain_read32(record + 84)?)?),
+                                5 => out.push_str(weapon_target(byte(m, record + 89)?)?.0),
+                                6 => out.push_str(match byte(m, record + 91)? {
+                                    0 => "None",
+                                    5 => "Poison",
+                                    6 => "Panic",
+                                    7 => "Sleep",
+                                    8 => "Bind",
+                                    9 => "Sick",
+                                    _ => return None,
+                                }),
+                                _ => return None,
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            }
+            run = idx + 2;
+        }
+        idx += 2;
+    }
+    Some(out.trim().to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inventory {
+    pub escort: Option<crate::battle::Partner>,
+    pub dimmed: u16,
+    pub list: Vec<crate::battle::Entry>,
+    pub row: usize,
+    pub start: usize,
+    pub total: usize,
+    pub title: &'static str,
+    pub sort: Option<usize>,
+    pub keys: Vec<Action>,
+    pub help: String,
+    pub macca: u32,
+}
+impl Inventory {
+    fn read(m: &Memory, c: u32, s: u32) -> Option<Self> {
+        let mode = m.plain_read32(c + 0x18)?;
+        let kind = match mode {
+            41 => m.plain_read32(c + 0x24)?,
+            11 => 10,
+            _ => mode,
+        };
+        // The three lists have independent cursors, order and quantity banks.
+        let (title, cursor, order, section, stride, first, qty, capacity) = match kind {
+            10 => ("Expendables", 0xb0, 0x147c, 1, 128, 1, 0x9964, 60),
+            12 => (
+                "Relics",
+                0x114,
+                0x14f4,
+                3,
+                60,
+                951,
+                RELIC_QTY,
+                RELIC_CAPACITY,
+            ),
+            13 => ("Key Items", 0x178, 0x1cc4, 0, 88, 831, 0x9874, 120),
+            _ => return None,
+        };
+        let n = m.plain_read32(c + cursor + 28)?;
+        let start = m.plain_read32(c + cursor + 36)?;
+        let row = m.plain_read32(c + cursor + 32)?;
+        let visible = m.plain_read32(c + cursor + 16)?;
+        if n > capacity || row >= visible || visible > 11 || start.checked_add(visible)? > n {
+            return None;
+        }
+        let (base, count) = crate::pages::table(m, 8, section, stride)?;
+        let mut list = Vec::new();
+        let mut help = String::new();
+        let mut dimmed = 0;
+        let patients = (kind == 10).then(|| Patients::read(m, s)).flatten();
+        for i in 0..visible {
+            let id = u32::from(half(m, c + order + 2 * (start + i))?);
+            let j = id.checked_sub(first)?;
+            if j >= count.min(capacity) {
+                return None;
+            }
+            let at = base + stride * j;
+            let (check, icon) = match kind {
+                10 => (96, byte(m, at + 108)? as u16),
+                12 => (32, 22),
+                _ => (80, if byte(m, at + 83)? == 15 { 27 } else { 23 }),
+            };
+            if u32::from(half(m, at + check)?) != id {
+                return None;
+            }
+            if let Some(patients) = &patients {
+                // ItemTable +109 bit 0 allows field use. Grimoire, AP
+                // and incense effects are independent of missing HP/MP.
+                let flags = byte(m, at + 109)?;
+                if flags & 1 == 0
+                    || flags & 2 != 0
+                        && !patients.accepts(
+                            half(m, at + 100)? != 0 || byte(m, at + 104)? != 0,
+                            half(m, at + 102)? != 0 || byte(m, at + 105)? != 0,
+                            byte(m, at + 106)? & 0x7f,
+                        )
+                {
+                    dimmed |= 1 << i;
+                }
+            }
+            let name = string(m, at, 32)?;
+            let owned = half(m, s + qty + 2 * j)?;
+            let detail = format!("×{owned}");
+            if i == row {
+                help = description(m, id, at).unwrap_or_else(|| name.clone());
+                if mode == 11 {
+                    help = format!("{name}   {detail}\n{}", help.replace('\n', "  "))
+                }
+            }
+            list.push(crate::battle::Entry {
+                rank: 0,
+                name,
+                detail,
+                icon: Some(icon),
+                id: None,
+            });
+        }
+        let sort = if mode == 41 {
+            let z = ptr(m, 0x43dd24)?;
+            let i = m.plain_read32(z + 0x7a8)?;
+            if m.plain_read32(z + 0x798)? != 3 || i >= 3 {
+                return None;
+            }
+            let root = ptr(m, 0x43da2c)?;
+            if byte(m, root + 0x10)? == 2 {
+                help = format!(
+                    "{}\n{}",
+                    string(m, root + 0x4d0, 64)?,
+                    string(m, root + 0x510, 64)?
+                );
+            } else {
+                help.clear();
+            }
+            Some(i as usize)
+        } else {
+            None
+        };
+        let keys = match crate::game::read_actions(m, sort.is_none()) {
+            Some(View::Actions(a)) => a,
+            _ => vec![],
+        };
+        Some(Self {
+            escort: crate::battle::Partner::escort(m, s),
+            dimmed,
+            list,
+            row: row as usize,
+            start: start as usize,
+            total: n as usize,
+            title,
+            sort,
+            keys,
+            help,
+            macca: m.plain_read32(s + 0x8c)?,
+        })
+    }
+}
+
+// Keep the controller order, including repeated skills owned by different units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skills {
+    /// Have uses the selected owner's learned order. Only All can cast.
+    pub have: bool,
+    /// Unlearned moves are represented only by their affinity icons.
+    pub future: Vec<Option<u16>>,
+    pub list: Vec<FieldSkill>,
+    pub patients: Patients,
+    pub row: usize,
+    pub start: usize,
+    pub count: usize,
+    pub sort: Option<usize>,
+    pub keys: Vec<Action>,
+    pub help: String,
+    pub macca: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldSkill {
+    pub caster: Hero,
+    pub entry: crate::battle::Entry,
+    pub cost: u32,
+    preview: bool,
+    field: Option<(bool, u8)>,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Patients {
+    injured: bool,
+    fallen: bool,
+    spent: bool,
+    conditions: u16,
+}
+impl Patients {
+    pub(crate) fn has_fallen(m: &Memory, s: u32) -> Option<bool> {
+        Some(Self::read(m, s)?.fallen)
+    }
+    fn read(m: &Memory, s: u32) -> Option<Self> {
+        let mut v = Self::default();
+        for i in 0..=24 {
+            let (hp, max, mp, limit, state) = if i == 0 {
+                (
+                    half(m, s + 0xba)?,
+                    half(m, s + 0xac)?,
+                    half(m, s + 0xbc)?,
+                    half(m, s + 0xae)?,
+                    half(m, s + 0x102)?,
+                )
+            } else {
+                let id = byte(m, s + 0x917b + i)?;
+                if id >= 24 {
+                    continue;
+                }
+                let d = s + u32::from(id) * 0x604;
+                (
+                    half(m, d + 0x146)?,
+                    half(m, d + 0x12a)?,
+                    half(m, d + 0x148)?,
+                    half(m, d + 0x12c)?,
+                    half(m, d + 0x160)?,
+                )
+            };
+            if max == 0 || hp > max {
+                continue;
+            }
+            if hp == 0 || state & 2 != 0 {
+                v.fallen = true;
+            } else {
+                v.injured |= hp < max;
+                v.spent |= mp < limit;
+                v.conditions |= state;
+            }
+        }
+        Some(v)
+    }
+
+    fn accepts(&self, hp: bool, mp: bool, effect: u8) -> bool {
+        if effect == 1 {
+            return self.fallen;
+        }
+        if hp && self.injured || mp && self.spent {
+            return true;
+        }
+        if effect == 0 {
+            return !hp && !mp;
+        }
+        crate::battle::cure_mask(effect).is_none_or(|mask| self.conditions & mask != 0)
+    }
+
+    // Styling only. The guest can inspect grey rows and owns confirmation.
+    pub fn dim(&self, skill: &FieldSkill) -> bool {
+        if skill.preview {
+            return false;
+        }
+        skill.caster.hp == 0
+            || u32::from(skill.caster.mp) < skill.cost
+            || skill
+                .field
+                .is_none_or(|(hp, effect)| !self.accepts(hp, false, effect))
+    }
+}

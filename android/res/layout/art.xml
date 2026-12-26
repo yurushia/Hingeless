@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A game's cover, or its logo on a quiet colour of its own. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/art" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/card">
+    <ImageView android:id="@+id/picture" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/logo" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitCenter" />
+    <TextView android:id="@+id/words" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:ellipsize="end" android:gravity="center" android:maxLines="2" android:padding="10dp" android:textColor="@color/text" android:textSize="15sp" />
+</FrameLayout>

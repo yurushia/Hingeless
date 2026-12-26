@@ -1,0 +1,113 @@
+# Fire Emblem Echoes: Shadows of Valentia on one screen. The format is explained in fire-emblem-awakening.toml.
+
+kit = 1
+name = "Fire Emblem Echoes"
+author = "Hingeless"
+version = 1
+title_ids = ["00040000001B4000"]   # USA
+# draws the 3D wider, for a 16:9 screen, and without the glow that leaves ghosts around characters
+enhancements = ["16:9", "No glow"]
+smooth = "Combat 60 fps"
+
+[markers]
+unit-plate    = { screen = "top", texture = "0:512x128", at = [[-0.05, 0.6], [-0.05, 0.85], 0.49, 0.22] }
+terrain       = { screen = "top", texture = "0:512x128", at = [[-0.05, 0.8], [-0.05, 0.85], 0.305, 0.22] }
+cursor        = { screen = "top", texture = "D:512x512", at = [[-0.1, 1.0], [-0.2, 1.0], [0.03, 0.1], [0.05, 0.16]] }
+dimmed        = { screen = "top", texture = "5:256x128", at = [0.0, 0.0, 1.0, 1.0] }
+menu-box      = { screen = "top", texture = "5:512x256", at = [[-0.1, 0.9], [-0.1, 0.9], [0.2, 0.6], [0.12, 0.95]] }
+right-speaker = { screen = "top", texture = "D:256x256", at = [0.43, 0.0, 0.64, 1.067] }
+actions       = { screen = "top", texture = "0:128x128", at = [0.0, 0.758, 1.0, 0.3] }
+short-list    = { screen = "top", texture = "D:512x256", at = [-0.04, 0.025, 0.76, 0.85] }
+speech        = { screen = "top", texture = "0:512x512", at = [0.0, [-0.15, 0.9], 1.0, 0.38] }
+
+stats-page    = { screen = "bottom", texture = "D:512x256", at = [0.0, 0.36, 0.24, 0.52] }
+battle-info   = { screen = "bottom", texture = "D:512x256", at = [-0.06, 0.13, 1.12, 0.75] }
+left-card     = { screen = "bottom", texture = "D:256x128", at = [0.12, 0.18, 0.37, 0.16] }
+tutorial      = { screen = "bottom", texture = "D:512x64", at = [0.0, 0.0, 1.0, 0.99] }
+area-spot     = { screen = "bottom", texture = "D:256x128", at = [[-0.1, 1.0], [-0.1, 1.0], 0.075, 0.1] }
+partner       = { screen = "bottom", texture = "D:256x256", at = [[0.1, 0.4], -0.067, 0.8, 1.067] }
+
+# The bottom screen shows the unit's page or how the battle stands. One button turns to the other.
+[pages]
+stats = { marker = "stats-page", tap = [78, 222], sounds = [17516, 1637] }
+info  = { marker = "battle-info", tap = [78, 222], sounds = [17516, 1637] }
+
+# A unit picked up with A: its plate goes while the cursor stays, until a plate is back.
+[latches]
+selected = { button = "A", on = "unit-plate", while = "cursor", until = "unit-plate" }
+
+# The one being talked to is on the bottom screen. Between two others on the top one, or beside one.
+[[moments]]
+name = "group conversation"
+when = ["speech", "partner", "right-speaker"]
+panels = [{ from = [118, 0, 194, 150], to = "top", shift = [0, 8], size = 0.5, round = 8 }]
+
+[[moments]]
+name = "conversation"
+when = ["speech", "partner"]
+panels = [{ from = [118, 0, 194, 150], to = "top-right", shift = [8, 8], size = 0.6, round = 8 }]
+
+[[moments]]
+name = "speech"
+when = ["speech"]
+
+[[moments]]
+name = "attack"
+when = ["left-card"]
+panels = [
+  { from = [0, 0, 158, 84], to = "bottom-left", shift = [6, 6], size = 0.66 },
+  { from = [162, 0, 158, 84], to = "bottom-right", shift = [6, 6], size = 0.66 },
+]
+
+[[moments]]
+name = "tutorial"
+when = ["tutorial"]
+avoid = ["cursor", "menu-box"]
+panels = [{ from = [6, 6, 308, 230], to = "bottom-right", shift = [6, 6], size = 0.55 }]
+
+[[moments]]
+name = "action menu"
+when = ["dimmed", "menu-box"]
+page = "stats"
+avoid = ["menu-box"]
+panels = [{ from = [0, 0, 320, 205], to = "bottom-right", shift = [6, 6], size = 0.52 }]
+
+# the map menu and the game's own forecast, which has both sides' numbers
+[[moments]]
+name = "menu"
+when = ["dimmed"]
+
+[[moments]]
+name = "unit"
+when = ["cursor", "unit-plate"]
+page = "stats"
+after = 5
+avoid = ["cursor"]
+panels = [{ from = [0, 0, 320, 205], to = "bottom-right", shift = [6, 6], size = 0.52 }]
+
+[[moments]]
+name = "unit selected"
+when = ["cursor", "selected"]
+page = "stats"
+avoid = ["cursor"]
+panels = [{ from = [0, 0, 320, 205], to = "bottom-right", shift = [6, 6], size = 0.52 }]
+
+[[moments]]
+name = "empty tile"
+when = ["cursor", "terrain"]
+page = "info"
+after = 25
+avoid = ["cursor"]
+panels = [{ from = [0, 40, 320, 118], to = "bottom-right", shift = [6, 6], size = 0.5, round = 4 }]
+
+# In a village, the map with where to go. Move shows it large on the top screen.
+[[moments]]
+name = "village"
+when = ["area-spot", "actions"]
+panels = [{ from = [0, 0, 320, 240], to = "top-right", shift = [6, 6], size = 0.42, round = 4 }]
+
+# Order and inventory, whose lists leave the right side free
+[[moments]]
+name = "unit list"
+when = ["stats-page", "short-list"]
+panels = [{ from = [0, 0, 320, 205], to = "bottom-right", shift = [4, 40], size = 0.4 }]

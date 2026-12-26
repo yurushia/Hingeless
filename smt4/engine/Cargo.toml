@@ -1,0 +1,66 @@
+[workspace]
+resolver = "2"
+members = [
+    "vendor/zakuro-common",
+    "vendor/zakuro-fs",
+    "vendor/zakuro-cpu",
+    "vendor/zakuro-gpu",
+    "vendor/zakuro-core",
+    "vendor/zakuro-aot",
+    "vendor/recomp-abi",
+]
+
+[workspace.package]
+repository = "https://github.com/K1ngst0m/Mido"
+version = "0.2.33"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.dependencies]
+zakuro-common = { path = "vendor/zakuro-common" }
+zakuro-fs     = { path = "vendor/zakuro-fs" }
+zakuro-cpu    = { path = "vendor/zakuro-cpu" }
+zakuro-gpu    = { path = "vendor/zakuro-gpu" }
+zakuro-core   = { path = "vendor/zakuro-core" }
+
+log = "0.4"
+thiserror = "2"
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+recomp-abi = { path = "vendor/recomp-abi" }
+zakuro-aot = { path = "vendor/zakuro-aot" }
+rayon = "1"
+memmap2 = "0.9"
+
+[package]
+name = "mido"
+repository.workspace = true
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+zakuro-aot.workspace = true
+recomp-abi.workspace = true
+zakuro-core.workspace = true
+zakuro-gpu.workspace = true
+sdl3 = "0.23"
+log.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+
+zakuro-fs.workspace = true
+serde.workspace = true
+serde_json = "1"
+encoding_rs = "0.8"
+icu_normalizer = {version="2.4",default-features=false,features=["compiled_data"]}
+ab_glyph = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[features]
+bundled-sdl = ["sdl3/build-from-source-static"]

@@ -1,0 +1,31 @@
+#version 450
+// glslc -O bloom.comp -o bloom.comp.spv
+// One workgroup per 8x8 block of the guest's 480x400 light buffer.
+// Reproduce three RGB565 halvings, including the two intermediate roundings.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D source;
+layout(binding = 1, rgba8) uniform writeonly image2D target;
+layout(push_constant) uniform Params { int scale; } pc;
+shared uvec3 pixels[64];
+
+uvec3 rgb565(uvec3 c) {
+    uvec3 hi = c & uvec3(248, 252, 248);
+    return hi | (hi >> uvec3(5, 6, 5));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    p.y = 399 - p.y; // tiled render targets store rows bottom first
+    p = p * pc.scale + pc.scale / 2;
+    uint i = gl_LocalInvocationIndex;
+    pixels[i] = rgb565(uvec3(round(imageLoad(source, p).rgb * 255.)));
+    for (uint step = 1; step <= 4; step *= 2) {
+        barrier();
+        if (all(equal(gl_LocalInvocationID.xy % (step * 2), uvec2(0)))) {
+            uvec3 sum = pixels[i] + pixels[i + step] + pixels[i + 8*step] + pixels[i + 9*step];
+            pixels[i] = rgb565((sum + 2) / 4);
+        }
+    }
+    if (i == 0)
+        imageStore(target, ivec2(gl_WorkGroupID.xy), vec4(vec3(pixels[0])/255., 1.));
+}

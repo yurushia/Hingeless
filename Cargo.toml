@@ -1,0 +1,44 @@
+[workspace]
+# A build of its own, on its own version of the engine.
+exclude = ["smt4"]
+resolver = "2"
+members = ["engine/zakuro-common", "engine/zakuro-fs", "engine/zakuro-cpu", "engine/zakuro-gpu", "engine/zakuro-aot", "engine/zakuro-core", "player", "desktop", "android/native"]
+default-members = ["player", "desktop", "android/native"]
+
+[workspace.package]
+# the engine's upstream version, which its saved states carry
+version = "0.2.32"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+zakuro-common = { path = "engine/zakuro-common" }
+zakuro-fs     = { path = "engine/zakuro-fs" }
+zakuro-cpu    = { path = "engine/zakuro-cpu" }
+zakuro-gpu    = { path = "engine/zakuro-gpu" }
+zakuro-aot    = { path = "engine/zakuro-aot" }
+zakuro-core   = { path = "engine/zakuro-core" }
+player        = { path = "player" }
+
+log = "0.4"
+thiserror = "2"
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# the interface between the engine and translated code
+recomp-abi = { git = "https://github.com/teton-dev/3dsrecomp", rev = "d039c0a1554ee9cdfe8919dba778e2ffc37eac59" }
+rayon = "1"
+memmap2 = "0.9"
+toml = "1.1.6"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+# the engine is too slow to play in a plain debug build
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = 1

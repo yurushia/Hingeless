@@ -1,0 +1,9 @@
+FROM docker.io/library/ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+COPY linux-packages.txt /tmp/linux-packages.txt
+RUN apt-get update && xargs apt-get install -y --no-install-recommends < /tmp/linux-packages.txt \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+ENV PATH=/toolchain/bin:$PATH
+ENV CMAKE=/src/engine/scripts/cmake-sdl
+ENTRYPOINT ["cargo","build","--locked","--offline","--release","--features","bundled-sdl"]

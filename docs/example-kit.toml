@@ -1,0 +1,56 @@
+# An example kit, for a game that does not exist. Copy it to kits/your-game.toml and change it piece by piece.
+# docs/making-a-kit.md explains how to find the numbers.
+
+kit = 1                              # the version of this format
+name = "Example Quest"               # shown in the library
+author = "Your name"
+version = 1                          # raise it with each change
+title_ids = ["0004000000FFFF00"]     # the game's title ID. Another region has another one
+
+# Always on. "16:9" and "No glow" are special names: the player gets a switch for them.
+enhancements = ["16:9"]
+# The one that turns battles from 30 into 60 frames a second, if there is one. It is off until the player wants it.
+# smooth = "Combat 60 fps"
+
+# Markers recognise something the game draws: the screen, the texture's format:widthxheight, and where it
+# lands as [left, top, width, height], in shares of that screen. A number matches within 0.03, and
+# [low, high] matches a range, for things that move. F10 in the PC app prints them.
+[markers]
+cursor     = { screen = "top", texture = "D:32x32", at = [[-0.1, 1.0], [-0.2, 1.0], 0.06, 0.11] }
+name-plate = { screen = "top", texture = "D:256x256", at = [0.64, 0.02, 0.36, 0.17] }
+stats-page = { screen = "bottom", texture = "D:512x256", at = [0.0, 0.0, 0.23, 0.33] }
+map-page   = { screen = "bottom", texture = "D:512x256", at = [0.59, 0.16, 0.26, 0.15] }
+
+# Only for games whose bottom screen switches between pages. Hingeless taps the game's own tab for the page
+# a moment wants, at this pixel of the 320x240 bottom screen.
+[pages]
+stats = { marker = "stats-page", tap = [30, 90] }
+map   = { marker = "map-page", tap = [29, 215] }
+
+# Moments are tried from the top, and the first whose markers are all there wins. Panels are cut from the
+# bottom screen's 320x240 pixels, from = [x, y, width, height], and placed over the top screen.
+[[moments]]
+name = "unit"
+when = ["cursor", "name-plate"]
+page = "stats"
+avoid = ["cursor"]                   # panels go to the other side when this is in the way
+panels = [{ from = [0, 0, 320, 205], to = "bottom-right", shift = [6, 6], size = 0.5 }]
+
+[[moments]]
+name = "empty tile"
+when = ["cursor"]
+page = "map"
+after = 25                           # frames it has to last first
+avoid = ["cursor"]
+panels = [{ from = [160, 40, 160, 160], to = "bottom-right", shift = [6, 6], size = 0.5 }]
+
+# Changes to the game's code, as cheat codes: an address and what goes there. These only reach the game's own memory.
+# build is "rev0" for a cartridge as it came, "update 1" for that update, or "any".
+[[patches]]
+name = "16:9"
+build = "rev0"
+author = "Your name"
+note = "Draws the 3D wider"
+code = """
+0012F0A4 E3A00001
+"""

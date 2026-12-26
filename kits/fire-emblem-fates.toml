@@ -1,0 +1,106 @@
+# Fire Emblem Fates: Special Edition on one screen. The format is explained in fire-emblem-awakening.toml.
+
+kit = 1
+name = "Fire Emblem Fates"
+author = "Hingeless"
+version = 1
+title_ids = ["0004000000179800"]   # USA
+# draws the 3D wider, for a 16:9 screen, and without the glow that leaves ghosts around characters
+enhancements = ["16:9", "No glow"]
+smooth = "Combat 60 fps"
+
+[markers]
+unit-plate    = { screen = "top", texture = "D:512x512", at = [[-0.05, 0.65], [-0.05, 0.85], 0.41, 0.2] }
+cursor        = { screen = "top", texture = "D:32x32", at = [[-0.1, 1.0], [-0.2, 1.0], 0.062, 0.11] }
+terrain       = { screen = "top", texture = "D:512x512", at = [[-0.05, 0.8], [-0.05, 0.85], 0.26, 0.2] }
+dimmed        = { screen = "top", texture = "8:64x64", at = [0.0, 0.0, 1.0, 1.0] }
+menu-box      = { screen = "top", texture = "D:256x512", at = [[0.0, 0.9], [0.0, 0.9], [0.1, 0.5], [0.08, 0.95]] }
+forecast      = { screen = "top", texture = "D:512x512", at = [0.0, 0.7, 0.5, 0.3] }
+speech        = { screen = "top", texture = "D:512x256", at = [[-0.1, 0.15], [-0.05, 0.85], 0.96, 0.23] }
+exp-gauge     = { screen = "top", texture = "D:512x256", at = [[0.1, 0.4], [0.3, 0.6], 0.52, 0.1] }
+
+stats-page    = { screen = "bottom", texture = "D:512x128", at = [0.0, 0.0, 0.4, 0.1] }
+map-page      = { screen = "bottom", texture = "D:512x512", at = [0.0, 0.0, 0.93, 1.0] }
+battle-page   = { screen = "bottom", texture = "D:256x256", at = [0.0, 0.0, 1.0, 0.5] }
+tutorial      = { screen = "bottom", texture = "D:256x256", at = [0.05, 0.05, 0.9, 0.9] }
+choices       = { screen = "bottom", texture = "D:512x256", at = [0.016, 0.417, 0.972, 0.3] }
+
+# The bottom screen shows the unit's page or the map. The app taps the game's own tab to bring
+# up the one a moment wants. The double arrow on the unit's page, a touch the player makes on
+# the whole bottom screen, switches it between a short and a full version: the game keeps it.
+[pages]
+stats = { marker = "stats-page", tap = [303, 85], sounds = [17516, 19274] }
+map   = { marker = "map-page", tap = [303, 225], sounds = [17516, 19274] }
+
+# A unit picked up with A: its plate goes while the cursor stays, until a plate is back.
+[latches]
+selected = { button = "A", on = "unit-plate", while = "cursor", until = "unit-plate" }
+# The experience gauge ends a fight, though its page stays up a little longer.
+fight-over = { on = "exp-gauge", while = "battle-page" }
+
+[[moments]]
+name = "conversation"
+when = ["speech"]
+
+[[moments]]
+name = "attack"
+when = ["battle-page"]
+unless = ["fight-over"]
+panels = [
+  { from = [0, 0, 159, 61], to = "bottom-left", shift = [6, 6], size = 0.66 },
+  { from = [161, 0, 159, 61], to = "bottom-right", shift = [6, 6], size = 0.66 },
+  { from = [54, 62, 212, 54], to = "bottom", shift = [0, 6], size = 0.66 },
+]
+
+[[moments]]
+name = "battle over"
+when = ["battle-page"]
+
+[[moments]]
+name = "tutorial"
+when = ["tutorial"]
+avoid = ["cursor"]
+panels = [{ from = [18, 12, 302, 227], to = "bottom-right", shift = [6, 6], size = 0.55 }]
+
+[[moments]]
+name = "character creation"
+when = ["choices"]
+panels = [{ from = [0, 0, 320, 240], to = "bottom-left", shift = [6, 34], size = 0.45 }]
+
+# the game's own forecast has both sides' numbers and fills the screen
+[[moments]]
+name = "forecast"
+when = ["forecast", "dimmed"]
+
+[[moments]]
+name = "action menu"
+when = ["dimmed", "menu-box"]
+page = "stats"
+avoid = ["menu-box"]
+panels = [{ from = [0, 0, 290, 240], to = "bottom-right", shift = [6, 6], size = 0.55 }]
+
+[[moments]]
+name = "unit"
+when = ["cursor", "unit-plate"]
+page = "stats"
+after = 5
+avoid = ["cursor"]
+panels = [{ from = [0, 0, 290, 240], to = "bottom-right", shift = [6, 6], size = 0.55 }]
+
+[[moments]]
+name = "unit selected"
+when = ["cursor", "selected"]
+page = "stats"
+avoid = ["cursor"]
+panels = [{ from = [0, 0, 290, 240], to = "bottom-right", shift = [6, 6], size = 0.55 }]
+
+[[moments]]
+name = "empty tile"
+when = ["cursor", "terrain"]
+page = "map"
+after = 25
+avoid = ["cursor"]
+panels = [
+  { from = [10, 24, 176, 176], to = "bottom-right", shift = [6, 6], size = 0.66, round = 4 },
+  { from = [188, 34, 100, 150], to = "bottom-right", shift = [125, 6], size = 0.55 },
+]

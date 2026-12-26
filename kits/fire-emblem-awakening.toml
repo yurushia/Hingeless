@@ -1,0 +1,130 @@
+# Fire Emblem: Awakening on one screen.
+#
+# Markers say how to recognise something the game draws: the screen, the texture's
+# format:widthxheight, and where it lands as [left, top, width, height] shares of
+# that screen. A number matches within 0.03, [low, high] matches a range.
+#
+# Moments are tried from the top; the first whose markers are all there wins.
+# Panels are cut from the bottom screen's 320x240 pixels (from = [x, y, w, h]) and
+# placed over the top screen, which is 240 high in the same units.
+#
+# Edit and save while the game runs: the app reloads this file by itself.
+
+kit = 1
+name = "Fire Emblem Awakening"
+author = "Hingeless"
+version = 1
+title_ids = ["00040000000A0500"]   # USA
+# draws the 3D wider, for a 16:9 screen, and without the glow that leaves ghosts around characters
+enhancements = ["16:9", "No glow"]
+# battles at 60 frames a second, when the player asks for it
+smooth = "Combat 60 fps (original speed)"
+
+[markers]
+unit-plate    = { screen = "top", texture = "D:256x256", at = [0.64, 0.02, 0.36, 0.17] }
+cursor        = { screen = "top", texture = "D:32x32", at = [[-0.1, 1.0], [-0.2, 1.0], 0.062, 0.11] }
+path-arrow    = { screen = "top", texture = "4:128x128", at = [[-0.2, 1.0], [-0.2, 1.0], [0.05, 0.3], [0.05, 0.4]] }
+terrain       = { screen = "top", texture = "D:256x256", at = [0.01, 0.0, 0.22, 0.2] }
+dimmed        = { screen = "top", texture = "8:64x64", at = [0.0, 0.0, 1.0, 1.0] }
+menu-box      = { screen = "top", texture = "D:256x512", at = [[0.0, 0.9], [0.0, 0.9], [0.1, 0.5], [0.12, 0.95]] }
+help-bar      = { screen = "top", texture = "D:256x512", at = [0.0, 0.87, 1.0, 0.13] }
+forecast      = { screen = "top", texture = "D:256x512", at = [0.0, 0.68, 1.0, 0.32] }
+speech        = { screen = "top", texture = "D:256x512", at = [[-0.05, 0.75], [-0.05, 0.9], [0.3, 0.35], [0.12, 0.16]] }
+world-map     = { screen = "top", texture = "4:256x512", at = [[0.1, 0.26], 0.87, [0.5, 0.75], [0.08, 0.2]] }
+exp-gauge     = { screen = "top", texture = "D:256x512", at = [[0.18, 0.31], [0.33, 0.51], [0.4, 0.6], [0.11, 0.16]] }
+
+stats-page    = { screen = "bottom", texture = "D:512x256", at = [0.0, 0.0, 0.23, 0.33] }
+map-page      = { screen = "bottom", texture = "D:512x256", at = [0.59, 0.16, 0.26, 0.15] }
+battle-page   = { screen = "bottom", texture = "D:256x512", at = [[-0.15, 0.15], [-0.08, 0.2], 1.0, [0.5, 0.65]] }
+left-banner   = { screen = "bottom", texture = "D:256x512", at = [[-0.1, 0.25], [-0.15, 0.15], 0.35, 0.1] }
+right-banner  = { screen = "bottom", texture = "D:256x512", at = [[0.4, 0.75], [-0.15, 0.15], 0.35, 0.1] }
+place-name    = { screen = "bottom", texture = "4:256x512", at = [0.01, 0.01, 0.97, 0.17] }
+gold          = { screen = "bottom", texture = "D:256x256", at = [0.34, 0.87, 0.33, 0.1] }
+
+# The bottom screen shows the unit's stats or the minimap, never both. The app taps
+# the game's own tab to bring up the page a moment wants, and mutes the click that makes.
+[pages]
+stats = { marker = "stats-page", tap = [302, 90], sounds = [23602, 25971, 73] }
+map   = { marker = "map-page", tap = [293, 215], sounds = [23602, 25971, 73] }
+
+# A unit picked up with A: its plate goes while the cursor stays, until a plate is back.
+[latches]
+selected = { button = "A", on = "unit-plate", while = "cursor", until = "unit-plate" }
+# The experience gauge ends a fight, though its page stays up a little longer.
+fight-over = { on = "exp-gauge", while = "battle-page" }
+
+[[moments]]
+name = "conversation"
+when = ["speech"]
+
+[[moments]]
+name = "attack"
+when = ["battle-page"]
+unless = ["fight-over"]
+panels = [
+  { from = [0, 17, 156, 59], to = "bottom-left", shift = [6, 6], size = 0.68, follow = { marker = "left-banner", rest = [24, 4] } },
+  { from = [22, 4, 116, 24], to = "bottom-left", shift = [21, 41.4], size = 0.68, round = 9, shadow = false, follow = { marker = "left-banner", rest = [24, 4] } },
+  { from = [164, 17, 156, 59], to = "bottom-right", shift = [6, 6], size = 0.68, follow = { marker = "right-banner", rest = [184, 4] } },
+  { from = [182, 4, 116, 24], to = "bottom-right", shift = [21, 41.4], size = 0.68, round = 9, shadow = false, follow = { marker = "right-banner", rest = [184, 4] } },
+  { from = [70, 88, 180, 52], to = "bottom", shift = [0, 6], size = 0.68 },
+]
+
+[[moments]]
+name = "battle over"
+when = ["battle-page"]
+
+[[moments]]
+name = "forecast"
+when = ["forecast", "dimmed"]
+page = "stats"
+panels = [
+  { from = [3, 77, 186, 41], to = "top", shift = [-5, 6], size = 0.56 },
+  { from = [191, 65, 91, 39], to = "top", shift = [-31.6, 32], size = 0.56 },
+  { from = [191, 104, 91, 72], to = "top", shift = [21.6, 32], size = 0.56 },
+]
+
+[[moments]]
+name = "map menu"
+when = ["dimmed", "help-bar"]
+
+[[moments]]
+name = "action menu"
+when = ["dimmed", "menu-box"]
+page = "stats"
+avoid = ["menu-box"]
+panels = [{ from = [1, 1, 283, 177], to = "bottom-right", shift = [6, 6], size = 0.56 }]
+
+[[moments]]
+name = "unit"
+when = ["cursor", "unit-plate"]
+page = "stats"
+after = 5
+avoid = ["cursor"]
+panels = [{ from = [1, 1, 283, 177], to = "bottom-right", shift = [6, 6], size = 0.56 }]
+
+[[moments]]
+name = "unit selected"
+when = ["cursor"]
+any = ["selected", "path-arrow"]
+page = "stats"
+avoid = ["cursor"]
+panels = [{ from = [1, 1, 283, 177], to = "bottom-right", shift = [6, 6], size = 0.56 }]
+
+[[moments]]
+name = "empty tile"
+when = ["cursor", "terrain"]
+page = "map"
+after = 25
+avoid = ["cursor"]
+panels = [
+  { from = [38, 56, 110, 110], to = "bottom-right", shift = [6, 6], size = 0.85, round = 4 },
+  { from = [185, 20, 92, 130], to = "bottom-right", shift = [103.5, 6], size = 0.6 },
+]
+
+[[moments]]
+name = "world map"
+when = ["world-map"]
+panels = [
+  { from = [4, 2, 312, 36], to = "top", shift = [0, 5], size = 0.7, round = 8, when = "place-name" },
+  { from = [108, 209, 104, 25], to = "top-right", shift = [6, 6], size = 0.8, round = 8, when = "gold" },
+]

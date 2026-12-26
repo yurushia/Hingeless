@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:fitsSystemWindows="true" android:orientation="vertical" android:paddingTop="16dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="40dp" android:paddingEnd="27dp">
+            <TextView style="@style/Title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Hingeless" />
+            <ImageButton android:id="@+id/view" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/row" android:contentDescription="How the games are shown" android:src="@drawable/ic_grid" />
+            <ImageButton android:id="@+id/add" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/row" android:contentDescription="Add a game" android:src="@drawable/ic_add" />
+            <ImageButton android:id="@+id/settings" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/row" android:contentDescription="Settings for all games" android:src="@drawable/ic_settings" />
+        </LinearLayout>
+        <TextView android:id="@+id/crash" style="@style/Muted" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingStart="40dp" android:paddingTop="8dp" android:paddingEnd="40dp" android:textColor="@color/warning" android:visibility="gone" />
+        <ScrollView android:id="@+id/games" android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="16dp" android:layout_weight="1" android:scrollbars="none">
+            <app.onescreen.Tiles android:id="@+id/shelf" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="34dp" android:layout_marginEnd="34dp" />
+        </ScrollView>
+        <app.onescreen.Banner android:id="@+id/banner" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:visibility="gone">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:orientation="horizontal" />
+        </app.onescreen.Banner>
+        <TextView android:id="@+id/dots" style="@style/Muted" android:layout_width="match_parent" android:layout_height="20dp" android:gravity="center" android:textSize="9sp" android:visibility="gone" />
+        <LinearLayout android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:padding="20dp" android:visibility="gone">
+            <TextView style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:text="Add your first game" />
+            <TextView android:id="@+id/made" style="@style/Muted" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center" android:textSize="15sp" />
+            <Button android:id="@+id/first" style="@style/Play" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="24dp" android:paddingStart="32dp" android:paddingEnd="32dp" android:text="Choose your games folder" />
+            <Button android:id="@+id/one" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_marginTop="4dp" android:text="Or one game file" android:textAllCaps="false" android:textColor="@color/gold" />
+            <TextView style="@style/Muted" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center" android:text="Decrypted .3ds, .cci, .zcci or .cia" />
+        </LinearLayout>
+        <!-- The highlighted game, and what the buttons do. -->
+        <LinearLayout android:id="@+id/foot" android:layout_width="match_parent" android:layout_height="60dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="40dp" android:paddingEnd="40dp">
+            <TextView android:id="@+id/playing" style="@style/Title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textSize="18sp" />
+            <TextView android:id="@+id/about" style="@style/Muted" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="14dp" android:layout_weight="1" android:ellipsize="end" android:singleLine="true" />
+            <TextView android:id="@+id/keys" style="@style/Muted" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" />
+        </LinearLayout>
+</LinearLayout>
