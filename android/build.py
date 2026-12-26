@@ -118,7 +118,7 @@ def java(tools, platform):
     # The code that moves saves and edits settings needs no device to run.
     classpath = os.pathsep.join(str(p) for p in (work / "classes", platform))
     run(jdk / "javac", "-encoding", "UTF-8", "-classpath", classpath, "-d", work / "test", *sorted((HERE / "test").glob("*.java")))
-    for test in ("BoxArtTest", "FilesTest", "SettingsTest", "SensorsTest", "Smt4Test"):
+    for test in ("BoxArtTest", "FilesTest", "ReleaseTest", "SettingsTest", "SensorsTest", "Smt4Test"):
         run(jdk / "java", "-classpath", os.pathsep.join((str(work / "test"), classpath)), f"app.onescreen.{test}")
     jar = work / "classes.jar"
     with zipfile.ZipFile(jar, "w") as out:

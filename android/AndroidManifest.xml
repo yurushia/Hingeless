@@ -6,8 +6,9 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Only for box covers, when the player asks for them. -->
+    <!-- For box covers, when the player asks for them, and for updates of this app. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The engine maps game files by path, so a document URI is not enough. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
@@ -63,5 +64,12 @@
             android:theme="@style/Game"
             android:preferMinimalPostProcessing="true"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|colorMode" />
+
+        <!-- Only Android's installer reads it, while it installs an update. -->
+        <provider
+            android:name=".UpdateFile"
+            android:authorities="app.onescreen.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

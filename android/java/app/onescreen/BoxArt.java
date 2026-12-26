@@ -4,12 +4,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,7 +26,6 @@ final class BoxArt {
     /** Smaller files are links to other names, not pictures. */
     private static final int PICTURE = 1000;
     private static final long KEEP = 30L * 24 * 60 * 60 * 1000;
-    private static final int TIMEOUT = 15000;
     private static final int LARGEST = 16 << 20;
 
     private BoxArt() {
@@ -70,32 +65,7 @@ final class BoxArt {
     }
 
     private static byte[] get(String address) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        connection.setConnectTimeout(TIMEOUT);
-        connection.setReadTimeout(TIMEOUT);
-        // Android's own would tell which device this is.
-        connection.setRequestProperty("User-Agent", "Mozilla/5.0");
-        try {
-            int answer = connection.getResponseCode();
-            if (answer != 200) {
-                throw new IOException(answer == 403 || answer == 429 ? "The cover collection is busy. Try again in an hour." : "The cover collection answered with error " + answer + ".");
-            }
-            ByteArrayOutputStream all = new ByteArrayOutputStream();
-            try (InputStream in = connection.getInputStream()) {
-                byte[] part = new byte[1 << 16];
-                for (int count; (count = in.read(part)) > 0; ) {
-                    all.write(part, 0, count);
-                    if (all.size() > LARGEST) {
-                        throw new IOException("The cover is too large.");
-                    }
-                }
-            }
-            return all.toByteArray();
-        } catch (java.net.UnknownHostException | java.net.ConnectException | java.net.SocketTimeoutException e) {
-            throw new IOException("The cover collection cannot be reached. Is this device online?");
-        } finally {
-            connection.disconnect();
-        }
+        return Web.get(address, "The cover collection", (in, length) -> Web.bytes(in, LARGEST));
     }
 
     // ---- Which cover belongs to which game ----

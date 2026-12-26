@@ -29,6 +29,7 @@ final class Work {
         run(activity, title, cancel, Native::progress, job, after);
     }
 
+    /** Without a count of files, the job says how far it is. */
     static void run(Activity activity, String title, Runnable cancel, IntSupplier progress, Job job, Runnable after) {
         AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(title).setMessage("Working…").setCancelable(false);
         if (cancel != null) {
@@ -47,9 +48,12 @@ final class Work {
                 @Override
                 public void run() {
                     if (wait.isShowing()) {
-                        int files = progress.getAsInt();
-                        wait.setMessage(!button.isEnabled() ? "Stopping…" : files == 0 ? "Working… Large files take a few minutes."
-                                : String.format("%,d files done", files));
+                        int files = progress != null ? progress.getAsInt() : 0;
+                        if (!button.isEnabled()) {
+                            wait.setMessage("Stopping…");
+                        } else if (progress != null) {
+                            wait.setMessage(files == 0 ? "Working… Large files take a few minutes." : String.format("%,d files done", files));
+                        }
                         button.postDelayed(this, 250);
                     }
                 }

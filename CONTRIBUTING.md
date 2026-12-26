@@ -7,3 +7,12 @@ For code, run `cargo test -p player` first. Changes to `engine/` go into `engine
 projects.
 
 Never add game files, saves, texture packs, keys or anything else made by a game's publisher.
+
+## Making a release
+
+For the project's owner, as updates only install over an APK signed with the same `android/signing.keystore`:
+
+1. Raise the version in `android/native/Cargo.toml`. The app compares it with the tag, so a rebuild needs a new version too.
+2. Run `python3 android/build.py` and try the APK over the last one.
+3. Publish a release with the tag `v` and the version, such as `v0.7.0`, and attach `dist/Hingeless.apk` under that name. The app shows
+   the first 600 letters of the release's text.

@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
     /** How the library shows the games, one of Shelf.VIEWS. */
     private static final String VIEW = "view";
     private Shelf shelf;
+    private Update update;
     /** The page that is open, or null. */
     private Section page;
     private Options options;
@@ -89,6 +90,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
         library = new Library(this, prefs);
+        update = new Update(this, prefs, this::gameRuns, this::refresh);
         Library.tryKits(data());
         drivers = new File(getFilesDir(), "drivers");
         // From version 0.1.0, which needed a converted copy of the game's code. Now it is made at each start.
@@ -187,6 +189,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        update.resumed();
     }
 
     @Override
@@ -203,6 +206,7 @@ public final class MainActivity extends Activity {
             library.choose(title);
             play();
         }, this::gamePage);
+        findViewById(R.id.update).setOnClickListener(view -> update.ask());
         findViewById(R.id.view).setOnClickListener(view -> chooseView());
         findViewById(R.id.add).setOnClickListener(view -> addGames());
         findViewById(R.id.first).setOnClickListener(view -> addFolder(Library.GAME_FOLDERS, () -> { }));
@@ -219,6 +223,7 @@ public final class MainActivity extends Activity {
         if (storageGranted()) {
             complete();
         }
+        update.look();
     }
 
     // ---- The library ----
@@ -440,6 +445,7 @@ public final class MainActivity extends Activity {
             String last = lastRun();
             Page.row(group, "Last run", last != null ? last : "Nothing yet",
                     () -> message("Last run", (last != null ? last + "\n\n" : "") + "The log is in " + log() + "."));
+            update.rows(page, Rows.group(page.groups, "This app"));
         }));
     }
 
@@ -819,6 +825,10 @@ public final class MainActivity extends Activity {
         if (options != null) {
             options.refresh();
         }
+        String ready = update.ready();
+        TextView newer = findViewById(R.id.update);
+        newer.setText("Update to " + ready);
+        newer.setVisibility(ready != null ? View.VISIBLE : View.GONE);
         String crash = crash();
         TextView notice = findViewById(R.id.crash);
         notice.setText(crash);

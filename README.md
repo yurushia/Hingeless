@@ -4,6 +4,8 @@
 right now are laid over it: stats when you point at a unit, the map when you don't, nothing during a conversation.
 Made for Android handhelds such as the AYN Thor and Odin. It runs on Linux too.
 
+**[Download Hingeless for Android](https://github.com/yurushia/Hingeless/releases/latest/download/Hingeless.apk)** · [all versions](https://github.com/yurushia/Hingeless/releases)
+
 ![A turn in Fire Emblem Awakening, with the bottom screen's stats, map and battle info over the full picture](docs/images/battle.gif)
 
 | | |
@@ -55,6 +57,10 @@ Choose the folder with your games, and play. Games can be `.3ds`, `.cci`, `.cxi`
 - The library as a grid, a banner or a list, with each game's own logo or a box cover
 
 Tap a game to play it. Hold it, or press X or Y, for its own page.
+
+**Updates**: when there is a new version, the library shows a button for it. You can also look yourself under Settings, This app. The
+app asks GitHub once a day, which you can turn off there. Saves and settings stay. Each update has to match the checksum GitHub
+gives for it, and Android only installs it if it is signed with the same key.
 
 To build the APK: `python3 android/build.py` makes `dist/Hingeless.apk`. It needs the Android SDK with build-tools 36.0.0 and
 platform 36, NDK r27, JDK 21, CMake, and Rust with the `aarch64-linux-android` target.
