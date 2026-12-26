@@ -11,7 +11,7 @@ struct Log;
 
 impl log::Log for Log {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        let ours = ["zakuro", "player", "onescreen"].iter().any(|name| metadata.target().starts_with(name));
+        let ours = ["zakuro", "player", "hingeless"].iter().any(|name| metadata.target().starts_with(name));
         metadata.level() <= if ours { log::Level::Info } else { log::Level::Warn }
     }
 

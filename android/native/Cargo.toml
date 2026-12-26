@@ -1,11 +1,11 @@
 [package]
-name = "onescreen-android"
-version = "0.7.0"
+name = "hingeless-android"
+version = "0.7.1"
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "onescreen"
+name = "hingeless"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]

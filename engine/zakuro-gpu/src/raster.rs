@@ -3675,7 +3675,15 @@ pub(crate) fn draw_with_sample<M: GpuMemory, const CAPTURE: bool>(
                 } else {
                     Vec::new()
                 };
-                sprites::report(registers, resources, vertex_count as usize, || prepared.shaded.clone());
+                let cleared;
+                let registers = match sprites::report(registers, resources, vertex_count as usize, || prepared.shaded.clone()) {
+                    sprites::Fate::Drawn => registers,
+                    sprites::Fate::LeftOut => return vertex_count,
+                    sprites::Fate::Clears => {
+                        cleared = sprites::clearing(registers);
+                        &cleared
+                    }
+                };
                 rasterize(registers, memory, resources, Vertices::Prepared(&prepared));
                 if let Some(sample) = sample {
                     *sample = Some(ShadedDraw::new(registers, std::mem::take(&mut prepared.shaded), prepared.order.take(), indices, indexed));
@@ -3695,10 +3703,22 @@ pub(crate) fn draw_with_sample<M: GpuMemory, const CAPTURE: bool>(
     let mut scratch = resources.scratch.take().unwrap_or_default();
     read_indices(registers, memory, &mut scratch, indexed);
     scratch.plans.update(registers, fixed_attributes);
-    sprites::report(registers, resources, vertex_count as usize, || {
+    let fate = sprites::report(registers, resources, vertex_count as usize, || {
         fetch(registers, memory, &mut scratch, indexed);
         process_vertices(registers, vertex_shader, geometry_shader, &scratch.inputs, None).0
     });
+    let cleared;
+    let registers = match fate {
+        sprites::Fate::Drawn => registers,
+        sprites::Fate::LeftOut => {
+            resources.scratch = Some(scratch);
+            return vertex_count;
+        }
+        sprites::Fate::Clears => {
+            cleared = sprites::clearing(registers);
+            &cleared
+        }
+    };
     let plan = scratch.plans.update(registers, fixed_attributes);
     log::trace!(
         "array draw: {vertex_count} vertices from 0x{attribute_base:08X}, indexed {indexed}, formats \
@@ -3826,7 +3846,15 @@ pub fn draw_immediate<M: GpuMemory>(
         .iter()
         .map(|attributes| map_inputs(registers, REG_VS_BLOCK, &attributes[..count]))
         .collect();
-    sprites::report(registers, resources, inputs.len(), || process_vertices(registers, vertex_shader, geometry_shader, &inputs, None).0);
+    let cleared;
+    let registers = match sprites::report(registers, resources, inputs.len(), || process_vertices(registers, vertex_shader, geometry_shader, &inputs, None).0) {
+        sprites::Fate::Drawn => registers,
+        sprites::Fate::LeftOut => return 0,
+        sprites::Fate::Clears => {
+            cleared = sprites::clearing(registers);
+            &cleared
+        }
+    };
     let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &inputs, order: None };
     rasterize(registers, memory, resources, vertices).unwrap_or(0)
 }
@@ -6424,6 +6452,80 @@ mod tests {
                 let mut cpu = vec![0u8; 256];
                 crate::halve_tiles(&after, 16, &mut cpu, 8, (8, 8));
                 assert_eq!(halved[..256], cpu[..], "halved as the CPU would");
+            }
+        }
+    }
+
+    /// the steps of Shin Megami Tensei IV's glow leave memory as the CPU would: rows of tiles
+    /// copied into a wider buffer, whose last columns stay, and a buffer halved into its own
+    /// start, of an input taller than what was drawn, whose missing rows leave the output's be.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_picture_is_copied_wider_and_halved_in_place_on_the_gpu_as_the_cpu_would() {
+        const WIDER: u32 = 0x20_0000;
+        for scale in [1, 2, 4] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            assert_eq!(hardware.set_scale(scale), scale);
+            let mut registers = target_registers();
+            registers[REG_VIEWPORT_WIDTH] = float24(8.0);
+            registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+            registers[REG_FRAMEBUFFER_DIMENSIONS] = 16 | (15 << 12) | 1 << 24;
+            let mut memory = ConsoleMemory::default();
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            // green over part of it, so the tiles differ
+            let mut corner = cover(-0.6, GREEN);
+            for (v, [x, y]) in corner.iter_mut().zip([[-1.0, -1.0], [0.4, -1.0], [-1.0, 0.7]]) {
+                (v.clip[0], v.clip[1]) = (x, y);
+            }
+            rasterize_shaded(&registers, &mut memory, &mut resources, &corner);
+            let hardware = resources.hardware.as_mut().unwrap();
+            memory.write(WIDER, &[0xAB; 2048]);
+            assert!(!hardware.strided_texture_copy(&mut memory, COLOR, WIDER, 1024, (512, 0, 128)).unwrap(), "wider by part of a tile");
+            // twice, as a frame's copy goes over the last one's
+            for _ in 0..2 {
+                assert!(hardware.strided_texture_copy(&mut memory, COLOR, WIDER, 1024, (512, 0, 512)).unwrap(), "the CPU did it");
+            }
+            let transfer = |output: u32, input_height: u32| hardware::Transfer {
+                input: COLOR,
+                output,
+                input_width: 16,
+                input_height,
+                output_width: 8,
+                output_height: input_height / 2,
+                copy: (8, input_height / 2),
+                scale: (2, 2),
+                flip: false,
+                input_linear: false,
+                output_tiled: true,
+                input_format: ColorFormat::Rgba8,
+                output_format: ColorFormat::Rgba8,
+                keep_alpha: false,
+            };
+            hardware.flush(&mut memory).unwrap();
+            let mut drawn = vec![0u8; 1024];
+            memory.read(COLOR, &mut drawn);
+            let mut wider = vec![0u8; 2048];
+            memory.read(WIDER, &mut wider);
+            for row in 0..2 {
+                assert_eq!(wider[row * 1024..][..512], drawn[row * 512..][..512], "scale {scale}: the row copied");
+                assert!(wider[row * 1024 + 512..][..512].iter().all(|&b| b == 0xAB), "scale {scale}: the columns past it kept");
+            }
+            // drawn again, for the GPU to have something memory does not
+            rasterize_shaded(&registers, &mut memory, &mut resources, &corner);
+            let hardware = resources.hardware.as_mut().unwrap();
+            assert!(!hardware.display_transfer(&mut memory, &transfer(COLOR + 256, 16)).unwrap(), "into the middle of what it reads");
+            assert!(hardware.display_transfer(&mut memory, &transfer(COLOR, 32)).unwrap(), "scale {scale}: halved on the GPU");
+            hardware.flush(&mut memory).unwrap();
+            let mut halved = vec![0u8; 1024];
+            memory.read(COLOR, &mut halved);
+            assert_eq!(halved[256..], drawn[256..], "scale {scale}: the rest kept");
+            let mut cpu = vec![0u8; 256];
+            crate::halve_tiles(&drawn, 16, &mut cpu, 8, (8, 8));
+            if scale == 1 {
+                assert_eq!(halved[..256], cpu[..], "halved as the CPU would");
+            } else {
+                assert_ne!(halved[..256], drawn[..256], "scale {scale}: halved");
             }
         }
     }

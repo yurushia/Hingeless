@@ -248,6 +248,17 @@ final class Files {
     }
 
     /** Only the saves of these games, by the names of their folders. Null stands for all games. */
+    /** Paths, one to a line, after the folder from has become to. */
+    static String follow(String paths, File from, File to) {
+        String[] lines = paths.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].equals(from.getPath()) || lines[i].startsWith(from.getPath() + "/")) {
+                lines[i] = to.getPath() + lines[i].substring(from.getPath().length());
+            }
+        }
+        return String.join("\n", lines);
+    }
+
     static void exportSaves(File user, File archive, Set<String> games) throws IOException {
         if (!holds(new File(user, "savedata"), games)) {
             throw new IOException("There are no saves yet.");
@@ -335,7 +346,7 @@ final class Files {
 
     /**
      * Replace the saves of these games in one step, or of every game in the ZIP for null. Other games keep theirs.
-     * The old ones stay in RESTORE, and recover() puts them back if this was interrupted.
+     * Until that is done the old ones are in RESTORE, and recover() puts them back if this was interrupted.
      */
     static void importSaves(File archive, File profile, Set<String> games) throws IOException {
         File user = new File(profile, "user");
@@ -407,6 +418,12 @@ final class Files {
                 }
                 throw e;
             }
+            // The new ones are in place. Failing now would say otherwise, and recover() keeps what is left.
+            try {
+                delete(old);
+            } catch (IOException ignored) {
+                // Only takes space.
+            }
         } finally {
             delete(staging);
         }
@@ -423,6 +440,22 @@ final class Files {
             }
             move(old, target);
         }
+    }
+
+    /** Bring in a game's saves from another folder like this one, unless it has some here. The old ones stay. */
+    static void adopt(File from, File data, String game) throws IOException {
+        File old = new File(from, "user/savedata/" + game);
+        File now = new File(data, "user/savedata/" + game);
+        if (!old.isDirectory() || now.exists()) {
+            return;
+        }
+        // The folder comes last, so that a copy that was cut short is made again.
+        String format = game + ".format";
+        if (new File(old.getParentFile(), format).isFile()) {
+            prepare(now.getParentFile());
+            copy(new File(old.getParentFile(), format), new File(now.getParentFile(), format), () -> { });
+        }
+        copyFolder(old, now, (done, total) -> { });
     }
 
     // ---- Backups, which are exports kept with the game's data ----

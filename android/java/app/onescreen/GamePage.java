@@ -35,7 +35,7 @@ final class GamePage extends Section {
         TextView hint = findViewById(R.id.hint);
         boolean ready = library.file(title, Library.GAME) != null;
         hint.setText(!ready ? "Its game file is missing. Choose it again under Game files."
-                : library.history(title) + (library.hasLayout(title) ? "" : "\nNo one-screen layout for this version yet"));
+                : library.history(title) + (Library.supported(title) ? "" : "\nNo one-screen layout for this version yet"));
         hint.setTextColor(activity.getColor(ready ? R.color.muted : R.color.warning));
     }
 

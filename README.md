@@ -11,7 +11,12 @@ Made for Android handhelds such as the AYN Thor and Odin. It runs on Linux too.
 | | |
 |---|---|
 | ![Fire Emblem Fates, with a unit's stats beside the menu](docs/images/fates-menu.jpg) Fire Emblem Fates | ![Fire Emblem Echoes, a fight with both sides' numbers](docs/images/echoes-fight.jpg) Fire Emblem Echoes |
-| ![Fire Emblem Awakening, the forecast before an attack](docs/images/awakening-forecast.jpg) Fire Emblem Awakening | ![Shin Megami Tensei IV, a battle with its commands on the one screen](docs/images/smt4-battle.jpg) Shin Megami Tensei IV |
+| ![Fire Emblem Awakening, the forecast before an attack](docs/images/awakening-forecast.jpg) Fire Emblem Awakening | ![Shin Megami Tensei IV, the main menu with the party's health over the scene](docs/images/smt4-menu.jpg) Shin Megami Tensei IV |
+
+![Shin Megami Tensei IV: the minimap, an ambush, healing an ally, an attack and the main menu, all on one screen](docs/images/smt4.gif)
+
+Shin Megami Tensei IV goes further: Hingeless reads its menus from the game's memory and draws them into the scene.
+[What is new](CHANGELOG.md) has the rest.
 
 ## Supported games
 
@@ -20,7 +25,7 @@ Made for Android handhelds such as the AYN Thor and Odin. It runs on Linux too.
 | Fire Emblem Awakening | USA | `00040000000A0500` | CTR-P-AFEE | [kit](kits/fire-emblem-awakening.toml) |
 | Fire Emblem Fates, Special Edition | USA | `0004000000179800` | CTR-P-BFZE | [kit](kits/fire-emblem-fates.toml) |
 | Fire Emblem Echoes: Shadows of Valentia | USA | `00040000001B4000` | CTR-P-AJJE | [kit](kits/fire-emblem-echoes.toml) |
-| Shin Megami Tensei IV | USA | `00040000000E5C00` | CTR-P-AMXE | an engine of its own that redraws the interface, Android only |
+| Shin Megami Tensei IV | USA | `00040000000E5C00` | CTR-P-AMXE | [kit](kits/shin-megami-tensei-iv.toml), with menus of its own in `player/src/menu`, tested up to the first demons in Naraku. The right stick turns the camera all the way around, B brings it back |
 
 The title ID decides, not the file's name. Other regions have other IDs and are not supported yet, and neither are
 Fates' separate Birthright and Conquest cartridges. The app lists the rest of your files under Settings, Library,
@@ -62,8 +67,8 @@ Tap a game to play it. Hold it, or press X or Y, for its own page.
 app asks GitHub once a day, which you can turn off there. Saves and settings stay. Each update has to match the checksum GitHub
 gives for it, and Android only installs it if it is signed with the same key.
 
-To build the APK: `python3 android/build.py` makes `dist/Hingeless.apk`. It needs the Android SDK with build-tools 36.0.0 and
-platform 36, NDK r27, JDK 21, CMake, and Rust with the `aarch64-linux-android` target.
+To build the APK: `python3 android/build.py --new-key` the first time, and without `--new-key` after that. It makes `dist/Hingeless.apk`. It needs the Android SDK with build-tools 36.0.0 and
+platform 36, NDK r27, JDK 21, and Rust with the `aarch64-linux-android` target.
 
 ## PC
 
@@ -96,11 +101,11 @@ time it is saved.
 
 - `engine/`: the 3DS side, from 3comp, Zakuro and Masakado (MIT). `engine/CHANGES.md` lists what is different.
 - `player/`: runs the game, recognises the moment from what the game draws, and places the panels.
-  It opens no window, so the Android app can use it as it is.
+  It opens no window, so the Android app can use it as it is. `player/src/menu/` draws Shin Megami Tensei IV's menus.
 - `desktop/`: the PC window, sound and controls.
 - `android/`: the Android app, with parts of Masakado's launcher (MIT).
 - `kits/`: one kit for each game. All of them are built in.
-- `smt4/`: Masakado (MIT), the engine for Shin Megami Tensei IV. It has a build of its own.
+- `smt4/`: Masakado (MIT), which ran Shin Megami Tensei IV up to version 0.7.0. Nothing uses it now that the game has a kit.
 
 The game's code is translated to native code each time it starts, which takes about a second. The rest of the console,
 its graphics, sound and system software, is emulated.
@@ -114,8 +119,8 @@ Hingeless stands on other people's work, all of it MIT unless it says otherwise:
 
 - [Zakuro](https://github.com/fearkov/zakuro) by fearkov, the 3DS engine, in the version of [3comp](https://github.com/teton-dev/3comp),
   whose patches for 16:9 and frame rate the Fire Emblem kits use. Each patch names its author in `enhancements.txt`
-- [Masakado](https://github.com/yurushia/Masakado-android) by K1ngst0m and its contributors: the code translator, the Shin Megami Tensei IV
-  engine and much of the launcher
+- [Masakado](https://github.com/yurushia/Masakado-android) by K1ngst0m and its contributors: the code translator, much of the
+  launcher, and Shin Megami Tensei IV's camera: where it is, and devberry-m's free camera for the right stick
 - [3dsrecomp](https://github.com/teton-dev/3dsrecomp), the interface between the engine and translated code
 - [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD 2-Clause), for custom GPU drivers
 - [libretro-thumbnails](https://github.com/libretro-thumbnails/Nintendo_-_Nintendo_3DS), where the app gets box covers when you ask for

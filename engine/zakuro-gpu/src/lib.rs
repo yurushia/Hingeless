@@ -29,7 +29,7 @@ use format::ColorFormat;
 pub use bottom_layer::bottom_scale;
 pub use interpolation::Matches;
 use registers::*;
-pub use raster::sprites::{Sprite, SpriteTexture, Watch, NO_TEXTURE};
+pub use raster::sprites::{Hidden, Sprite, SpriteTexture, Watch, NO_TEXTURE};
 pub use backend::{layout, place, Anchor, GpuScreen, Inset, Overlay, Panel, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
@@ -355,6 +355,8 @@ pub struct Gpu {
     bottom_layer: bottom_layer::BottomLayer,
     /// see set_half_res_bottom, kept for a renderer made later.
     half_res_bottom: bool,
+    /// see leave_out_bottom.
+    bottom_unseen: bool,
 }
 
 /// number of external register words we track (0x1EF00000..0x1EF04000).
@@ -402,12 +404,26 @@ impl Gpu {
             ahead: std::collections::VecDeque::new(),
             bottom_layer: bottom_layer::BottomLayer::default(),
             half_res_bottom: false,
+            bottom_unseen: false,
         }
     }
 
     /// which small draws shown_sprites tells of.
     pub fn watch_sprites(&mut self, watch: Watch) {
         self.resources.sprites.watch(watch);
+    }
+
+    /// small draws to leave out from the next picture on, among those watched. with any, the bottom screen is
+    /// drawn on transparency, as the bottom layer is, but for what is named here rather than its backgrounds.
+    pub fn hide_sprites(&mut self, hidden: Vec<Hidden>) {
+        self.set_bottom_layer(!hidden.is_empty());
+        self.resources.sprites.hidden = hidden;
+    }
+
+    /// leaves the bottom screen undrawn from the next picture on, while nobody sees it. what the game would have
+    /// drawn is still told of by shown_sprites.
+    pub fn leave_out_bottom(&mut self, unseen: bool) {
+        self.bottom_unseen = unseen;
     }
 
     /// the small draws that made the pictures the two screens show now.
@@ -453,14 +469,16 @@ impl Gpu {
     }
 
     fn prepare_bottom_draw<M: GpuMemory>(&mut self, memory: &M) -> Option<bottom_layer::Saved> {
-        let bottom = (self.half_res_bottom || self.bottom_layer.on) && self.draws_bottom_screen(memory);
+        let bottom = (self.half_res_bottom || self.bottom_layer.on || self.bottom_unseen) && self.draws_bottom_screen(memory);
+        self.resources.sprites.unseen = bottom && self.bottom_unseen;
         self.resources.set_bottom_draw(bottom && self.half_res_bottom);
         if !(bottom && self.bottom_layer.on) {
             return None;
         }
         let layer = &mut self.bottom_layer;
         layer.patched = true;
-        Some(bottom_layer::patch(&mut self.internal, &mut layer.drew_button))
+        let named = !self.resources.sprites.hidden.is_empty();
+        Some(bottom_layer::patch(&mut self.internal, &mut layer.drew_button, named))
     }
 
     /// whether the next draw goes into the bottom screen's buffer, by the route the bottom
@@ -896,9 +914,10 @@ impl Gpu {
         #[cfg(feature = "vulkan")]
         // experiment 262144: strided copies take the CPU path, as before patch 0005 (D3), for A/B
         // (a zero output width is one run whatever the skip, as the CPU copies it)
-        if input_skip != 0
+        if ((input_skip != 0
             && ((output_skip == 0 && (output_width == 0 || output_width == input_width))
-                || (output_skip == input_skip && output_width == input_width))
+                || (output_skip == input_skip && output_width == input_width)))
+            || (input_skip == 0 && output_skip != 0 && output_width == input_width))
             && EXPERIMENT.load(std::sync::atomic::Ordering::Relaxed) & 262144 == 0
         {
             if let Some(hardware) = self.resources.hardware.as_mut() {

@@ -248,6 +248,10 @@ fn run() -> Result<(), String> {
     let presenter = VulkanPresenter::with_entry(&window, window.size(), driver.entry.clone()).map_err(|error| format!("The picture could not start. Hingeless needs a GPU driver with Vulkan 1.3. {error}"))?;
     let mut view = View { presenter, window: Some(window), bottom: false, width: 400.0 };
     view.presenter.set_scaling(ScreenFilter::Smooth, false);
+    // in turn, each on its own refresh. a newer picture that takes the place of a waiting one, as mailbox has it,
+    // loses both when the GPU has not finished the newer. the console's rate is just below 60, so none pile up
+    // not with a short queue: a picture over 17 ms, as every other one of SMT IV's, then holds the game to 40 a second
+    view.presenter.set_vsync(true);
     loop {
         with(|shared| {
             shared.state = "starting".into();
@@ -303,6 +307,12 @@ impl View {
         Ok(())
     }
 
+    /// where the top screen is in the window.
+    fn top(&self) -> Option<Viewport> {
+        let (width, height) = self.window.as_ref()?.size();
+        layout(width, height, self.arrangement(), ScreenOrientation::North, self.width, false).0
+    }
+
     /// the spot of the bottom screen under the finger.
     fn touch(&self, player: &Player, (x, y): (f32, f32)) -> Option<(u16, u16)> {
         let (width, height) = self.window.as_ref()?.size();
@@ -318,6 +328,7 @@ impl View {
         if self.window.is_none() {
             return Ok(());
         }
+        player.show_whole(self.bottom);
         // the whole bottom screen has the pieces on it already
         self.presenter.set_panels(if self.bottom { &[] } else { player.panels() });
         let scale = player.system.gpu.scale();
@@ -328,11 +339,12 @@ impl View {
                 (pixels, width, height, None)
             }
         });
+        let overlay = self.top().map_or_else(Overlay::default, |top| player.overlay(top));
         let shown = self.presenter.present(
             ScreenImage { width: top.1, height: top.2, pixels: &top.0, gpu: top.3 },
             ScreenImage { width: bottom.1, height: bottom.2, pixels: &bottom.0, gpu: bottom.3 },
             ScreenImage { width: 0, height: 0, pixels: &[], gpu: None },
-            &Overlay::default(),
+            &overlay,
         );
         match shown {
             Ok(()) | Err(PresentError::OutOfDate) => Ok(()),
@@ -471,6 +483,5 @@ fn play(view: &mut View) -> Result<Ended, String> {
 fn quick_save(player: &mut Player, path: &Path) -> Result<(), String> {
     let state = player.system.save_state().map_err(|error| error.to_string())?;
     // put in place whole, the last one stays when this one cannot be written
-    let partial = path.with_extension("new");
-    std::fs::write(&partial, state).and_then(|()| std::fs::rename(&partial, path)).map_err(|error| error.to_string())
+    player::replace(path, &state).map_err(|error| error.to_string())
 }

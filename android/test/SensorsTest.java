@@ -8,7 +8,7 @@ final class SensorsTest {
     private static final String KGSL = "sys/class/kgsl/kgsl-3d0/";
 
     public static void main(String[] args) throws IOException {
-        File root = java.nio.file.Files.createTempDirectory("onescreen").toFile();
+        File root = java.nio.file.Files.createTempDirectory("hingeless").toFile();
         try {
             nothing(new File(root, "denied"));
             snapdragon(new File(root, "thor"));

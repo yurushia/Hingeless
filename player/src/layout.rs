@@ -94,6 +94,10 @@ fn panel(spec: &PanelSpec, scene: &Scene, width: f32, mirrored: bool) -> Option<
     if spec.when.as_ref().is_some_and(|marker| !scene.there(marker)) {
         return None;
     }
+    if !spec.around.is_empty() {
+        let spec = &PanelSpec { from: around(spec, scene)?, ..spec.clone() };
+        return Some(shown(spec, spec.from, [0.0, 0.0], width, mirrored));
+    }
     let [mut x, mut y, mut w, mut h] = spec.from;
     // what moved off the bottom screen's edge is cut from the panel, left and top
     let mut cut = [0.0, 0.0];
@@ -109,8 +113,24 @@ fn panel(spec: &PanelSpec, scene: &Scene, width: f32, mirrored: bool) -> Option<
         }
         (x, y) = (x.max(0.0), y.max(0.0));
     }
+    Some(shown(spec, [x, y, w, h], cut, width, mirrored))
+}
+
+fn shown(spec: &PanelSpec, source: [f32; 4], cut: [f32; 2], width: f32, mirrored: bool) -> Panel {
     let [left, top, ..] = placed(spec, width, mirrored);
-    Some(Panel { source: [x, y, w, h], place: [(left + cut[0] * spec.size) / width, (top + cut[1] * spec.size) / 240.0, w * spec.size / width, h * spec.size / 240.0], radius: spec.round, shadow: spec.shadow })
+    let place = [(left + cut[0] * spec.size) / width, (top + cut[1] * spec.size) / 240.0, source[2] * spec.size / width, source[3] * spec.size / 240.0];
+    Panel { source, place, radius: spec.round, shadow: spec.shadow, clear: false }
+}
+
+/// the part of a panel around its markers, on whole pixels so that it does not shimmer. none when there are none.
+fn around(spec: &PanelSpec, scene: &Scene) -> Option<[f32; 4]> {
+    let [x, y, w, h] = spec.from;
+    let inside = |[left, top, right, bottom]: &[f32; 4]| *left >= x && *top >= y && *right <= x + w && *bottom <= y + h;
+    let spans = spec.around.iter().flat_map(|marker| scene.spans(marker)).map(|[l, t, r, b]| [l * 320.0, t * 240.0, r * 320.0, b * 240.0]).filter(inside);
+    let [left, top, right, bottom] = spans.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let [across, down] = spec.pad;
+    let (left, top) = ((left - across).max(x).floor(), (top - down).max(y).floor());
+    Some([left, top, (right + across).min(x + w).ceil() - left, (bottom + down).min(y + h).ceil() - top])
 }
 
 impl PanelSpec {
@@ -157,6 +177,30 @@ mod tests {
             panels = layout.panels(scene.moment(kit), scene, 426.67, 1.0);
         }
         panels
+    }
+
+    /// the panels of a fight of SMT IV with these pieces on the bottom screen.
+    fn in_a_fight(pieces: &[Sprite]) -> Vec<Panel> {
+        let kit = Kit::built_in(0x0004_0000_000E_5C00).expect("SMT IV has a kit");
+        let mut sprites = vec![sprite((0, 0, 0), true, [0.0, 0.617, 1.0, 0.167]), sprite((0, 0, 0), true, [0.009, 0.008, 0.241, 0.533])];
+        sprites.iter_mut().for_each(|sprite| sprite.texture = zakuro_gpu::NO_TEXTURE);
+        sprites.extend_from_slice(pieces);
+        let mut scene = Scene::default();
+        scene.frame(&kit, &sprites.iter().collect::<Vec<_>>(), PadState::default());
+        Layout::default().panels(scene.moment(&kit), &scene, 426.67, 1.0)
+    }
+
+    #[test]
+    fn a_panel_fits_what_is_there() {
+        let icon = |left: f32| sprite((4, 256, 128), true, [left, 0.633, 0.106, 0.142]);
+        let icons = |count: usize| in_a_fight(&[icon(0.2), icon(0.32), icon(0.44)][..count])[0];
+        let (two, three) = (icons(2), icons(3));
+        assert!(three.source[2] > two.source[2] + 30.0);
+        // both end at the same place on the right
+        let right = |panel: &Panel| panel.place[0] + panel.place[2];
+        assert!((right(&two) - right(&three)).abs() < 0.001);
+        // with none of them there, only the line that explains is left
+        assert_eq!(in_a_fight(&[]).len(), 1);
     }
 
     #[test]

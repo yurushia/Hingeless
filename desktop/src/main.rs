@@ -44,8 +44,12 @@ const USAGE: &str = "hingeless GAME [--data DIR] [--kit FILE] [--fullscreen] [--
 
 fn arguments() -> Result<Arguments, String> {
     let home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")));
-    // The folder has the program's first name, so older saves are still found.
-    let mut data = home.unwrap_or_default().join("onescreen");
+    let home = home.unwrap_or_default();
+    let mut data = home.join("hingeless");
+    // the program's first name
+    if !data.exists() && home.join("onescreen").is_dir() {
+        data = home.join("onescreen");
+    }
     let (mut game, mut kit, mut fullscreen, mut state, mut play) = (None, None, false, None, None);
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -123,6 +127,9 @@ impl App {
 
     fn toggle_bottom(&mut self) {
         self.bottom = !self.bottom;
+        if let Some(player) = &mut self.player {
+            player.show_whole(self.bottom);
+        }
         let arrangement = self.arrangement();
         if let Some(presenter) = &mut self.presenter {
             presenter.set_layout(arrangement);
@@ -195,11 +202,14 @@ impl App {
         let image = |(pixels, width, height, gpu): &(Arc<Vec<u8>>, u32, u32, Option<zakuro_gpu::GpuScreen>)| (pixels.clone(), *width, *height, *gpu);
         let (top, bottom) = (image(&top), image(&bottom));
         let right = ScreenImage { width: 0, height: 0, pixels: &[], gpu: None };
+        let size = self.window.as_ref().map(|window| window.inner_size()).unwrap_or_default();
+        let place = layout(size.width, size.height, ScreenLayout::OneScreen { bottom: self.bottom, inset: Inset::POPUP }, ScreenOrientation::North, WIDE, false).0;
+        let overlay = place.map_or_else(Overlay::default, |place| player.overlay(place));
         let shown = presenter.present(
             ScreenImage { width: top.1, height: top.2, pixels: &top.0, gpu: top.3 },
             ScreenImage { width: bottom.1, height: bottom.2, pixels: &bottom.0, gpu: bottom.3 },
             right,
-            &Overlay::default(),
+            &overlay,
         );
         match shown {
             Ok(()) | Err(PresentError::OutOfDate) => Ok(()),
@@ -244,8 +254,7 @@ impl App {
         let Some(player) = &mut self.player else { return Ok(()) };
         let state = player.system.save_state().map_err(|error| error.to_string())?;
         // put in place whole, the last one stays when this one cannot be written
-        let partial = path.with_extension("new");
-        std::fs::write(&partial, state).and_then(|()| std::fs::rename(&partial, &path)).map_err(|error| error.to_string())
+        player::replace(&path, &state).map_err(|error| error.to_string())
     }
 
     fn load(&mut self, path: &std::path::Path) -> Result<(), String> {

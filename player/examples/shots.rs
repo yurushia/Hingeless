@@ -23,7 +23,7 @@ fn main() {
     let every: u64 = every.map_or(0, |n| n.parse().unwrap());
 
     let mut replay = zakuro_core::replay::Replay::open(recording.as_ref()).expect("the recording opens");
-    let options = Options { kit: kit.map(Into::into), resolution, glow, smooth, clock: Some(replay.clock()), ..Options::new(game.into(), data.into()) };
+    let options = Options { kit: kit.map(Into::into), keep_bottom: both, resolution, glow, smooth, clock: Some(replay.clock()), ..Options::new(game.into(), data.into()) };
     let mut player = Player::open(options).unwrap();
     if let Some(state) = state {
         player.load_state(&std::fs::read(state).unwrap()).unwrap();

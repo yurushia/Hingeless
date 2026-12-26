@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 /** Runs on the build machine. The engine reads both formats. See src/settings.rs and src/desktop/pads.rs. */
 final class SettingsTest {
     public static void main(String[] args) throws IOException {
-        File root = java.nio.file.Files.createTempDirectory("onescreen").toFile();
+        File root = java.nio.file.Files.createTempDirectory("hingeless").toFile();
         try {
             settings(new File(root, "new/profile"));
             games(new File(root, "games"));

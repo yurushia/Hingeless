@@ -602,6 +602,8 @@ pub struct Panel {
     pub radius: f32,
     /// whether it casts a soft shadow on what lies under it.
     pub shadow: bool,
+    /// whether what the bottom screen has transparent stays so (Gpu::hide_sprites).
+    pub clear: bool,
 }
 
 /// a panel's shadow: how dark it is, and how far it spreads as a share of the top screen's height.
@@ -844,9 +846,9 @@ mod tests {
     fn panels_take_their_share_of_the_top_screen_and_touch_their_piece() {
         let top = Viewport { x: 100.0, y: 0.0, width: 800.0, height: 480.0 };
         let panels = [
-            Panel { source: [110.0, 88.0, 100.0, 24.0], place: [0.5, 0.5, 0.25, 0.1], radius: 0.0, shadow: false },
+            Panel { source: [110.0, 88.0, 100.0, 24.0], place: [0.5, 0.5, 0.25, 0.1], radius: 0.0, shadow: false, clear: false },
             // a later panel over the first is touched first
-            Panel { source: [0.0, 200.0, 60.0, 30.0], place: [0.5, 0.5, 0.05, 0.05], radius: 0.0, shadow: false },
+            Panel { source: [0.0, 200.0, 60.0, 30.0], place: [0.5, 0.5, 0.05, 0.05], radius: 0.0, shadow: false, clear: false },
         ];
         assert_eq!(bounds(panels[0].viewport(top)), (500.0, 240.0, 200.0, 48.0));
         // the middle of the first panel is the middle of its piece

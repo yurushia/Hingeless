@@ -11,6 +11,7 @@ import java.text.DateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /** Save backups, from the launcher. */
 final class BackupsMenu extends Page {
@@ -18,12 +19,15 @@ final class BackupsMenu extends Page {
     /** The game that goes back to a backup, and the folders of its saves. */
     private final String name;
     private final Set<String> saves;
+    /** Whether no game is open, with a message when one is. */
+    private final BooleanSupplier closed;
 
-    BackupsMenu(Activity activity, File data, String name, Set<String> saves) {
+    BackupsMenu(Activity activity, File data, String name, Set<String> saves, BooleanSupplier closed) {
         super(activity);
         this.data = data;
         this.name = name;
         this.saves = saves;
+        this.closed = closed;
     }
 
     @Override
@@ -52,6 +56,9 @@ final class BackupsMenu extends Page {
     }
 
     private void restore(File backup, String when) {
+        if (!closed.getAsBoolean()) {
+            return;
+        }
         Rows.show(new AlertDialog.Builder(activity).setTitle("Go back to this backup?")
                 .setMessage(name + " gets its saves from " + when + ". Your other games keep theirs. The current saves are backed up first.")
                 .setPositiveButton("Restore", (dialog, which) -> Work.run(activity, "Save backups", status -> {

@@ -193,8 +193,7 @@ Nothing in it is made from a game, so the same APK plays every supported one.
 
 ![A game's page](images/game-page.png)
 
-The launcher comes from the Masakado fork. `Native.java` is the door between Java and Rust. Shin Megami Tensei IV
-goes through `Smt4.java` to Masakado's own engine in `smt4/`, with SDL, a process and a data folder of its own. The game runs in its own process, because a GPU driver cannot be unloaded.
+The launcher comes from the Masakado fork. `Native.java` is the door between Java and Rust. The game runs in its own process, because a GPU driver cannot be unloaded.
 
 - **The library** is the main screen (`MainActivity.java`, `Library.java`). `Shelf.java` shows it as a grid, a banner or a list. A tap or A plays, holding a game or
   X/Y opens its page (`GamePage.java`). The grid has 4 columns.

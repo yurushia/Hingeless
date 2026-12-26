@@ -8,7 +8,7 @@ FROM is - for a fresh start. WORK is a folder for all of it. The game file is on
 
 PRESS is FRAME:BUTTON, FRAME:BUTTON+BUTTON or FRAME:BUTTON:LENGTH, counted from the start of the step at 60 a second.
 Buttons are A B X Y L R START SELECT UP DOWN LEFT RIGHT. T160,120 touches the bottom screen there, C1,0 pushes the
-circle pad right. every:40:A:100:900 presses A each 40 frames, from frame 100 to 900.
+circle pad right and S1,0 the right stick. every:40:A:100:900 presses A each 40 frames, from frame 100 to 900.
 
   --save DIR    save data to begin with, for a fresh start. It is copied. DIR is an earlier data folder
   --kit FILE    play with this kit
@@ -39,7 +39,7 @@ CLOCK = 1766700000000
 BUTTONS = dict(A=1, B=2, SELECT=4, START=8, RIGHT=0x10, LEFT=0x20, UP=0x40, DOWN=0x80, R=0x100, L=0x200, X=0x400, Y=0x800)
 # A press of one frame gets lost in some games.
 PRESS = 6
-NOTHING = (0, (0, 0), (-1, -1))
+NOTHING = (0, (0, 0), (-1, -1), (0, 0))
 
 
 def recording(presses):
@@ -47,15 +47,17 @@ def recording(presses):
     changes = {}
 
     def put(frame, what, length):
-        buttons, pad, touch = NOTHING
+        buttons, pad, touch, stick = NOTHING
         if what[0] == "T" and "," in what:
             touch = tuple(map(int, what[1:].split(",")))
         elif what[0] == "C" and "," in what:
             pad = tuple(map(float, what[1:].split(",")))
+        elif what[0] == "S" and "," in what:
+            stick = tuple(map(float, what[1:].split(",")))
         else:
             for button in what.upper().split("+"):
                 buttons |= BUTTONS[button]
-        changes[frame] = (buttons, pad, touch)
+        changes[frame] = (buttons, pad, touch, stick)
         changes.setdefault(frame + length, NOTHING)
 
     for press in presses:
@@ -68,7 +70,7 @@ def recording(presses):
                 put(int(parts[0]), parts[1], int(parts[2]) if len(parts) > 2 else PRESS)
         except (KeyError, ValueError, IndexError):
             sys.exit(f"{press} is not a press, such as 200:A or every:40:A:100:900")
-    lines = [f"{frame} {b:x} {p[0]} {p[1]} {t[0]} {t[1]}" for frame, (b, p, t) in sorted(changes.items())]
+    lines = [f"{frame} {b:x} {p[0]} {p[1]} {t[0]} {t[1]} 0 0 {s[0]} {s[1]}" for frame, (b, p, t, s) in sorted(changes.items())]
     return "\n".join([f"clock {CLOCK}", *lines]) + "\n"
 
 

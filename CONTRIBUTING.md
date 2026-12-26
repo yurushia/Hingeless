@@ -10,9 +10,10 @@ Never add game files, saves, texture packs, keys or anything else made by a game
 
 ## Making a release
 
-For the project's owner, as updates only install over an APK signed with the same `android/signing.keystore`:
+For the project's owner, as updates only install over an APK signed with the same `android/signing.keystore`. Keep a copy of
+that file somewhere safe and private. Without it no player can update, and the build stops:
 
-1. Raise the version in `android/native/Cargo.toml`. The app compares it with the tag, so a rebuild needs a new version too.
+1. Raise the version in `android/native/Cargo.toml`, and say what is new in `CHANGELOG.md`. The app compares it with the tag, so a rebuild needs a new version too.
 2. Run `python3 android/build.py` and try the APK over the last one.
 3. Publish a release with the tag `v` and the version, such as `v0.7.0`, and attach `dist/Hingeless.apk` under that name. The app shows
    the first 600 letters of the release's text.

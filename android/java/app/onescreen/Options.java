@@ -18,10 +18,7 @@ import java.util.function.Supplier;
 /** The game's settings. The launcher and the in-game menu show the same rows. */
 final class Options {
     /** The game reads these only when it starts. */
-    private static final List<String> AT_START = Arrays.asList("resolution", "aspect", "glow", "frame_rate", "ui_locale", "text_locale");
-    private static final String[] LANGUAGES = {"en", "ja", "zh-Hans", "ko", "fr", "de", "es", "it", "pt-BR", "ru"};
-    private static final String[] LANGUAGE_NAMES = {"English", "日本語", "简体中文", "한국어", "Français", "Deutsch", "Español", "Italiano",
-            "Português (Brasil)", "Русский"};
+    private static final List<String> AT_START = Arrays.asList("resolution", "aspect", "glow", "frame_rate");
 
     private final Activity activity;
     /** Where the game keeps its settings, or null when that storage is missing. */
@@ -45,11 +42,6 @@ final class Options {
         this.playing = playing;
     }
 
-    /** SMT IV draws an interface of its own, so it has no panels, but more to choose from. */
-    private boolean redrawn() {
-        return Smt4.TITLE.equals(title.get());
-    }
-
     /** Whether the game's kit has this. The shared settings show what any game may have. */
     private boolean has(Predicate<Library.Kit> what) {
         Library.Kit kit = title.get() != null ? Library.kit(title.get()) : null;
@@ -59,23 +51,11 @@ final class Options {
     /** Every setting, as a few pages. */
     void pages(ViewGroup group) {
         summaries.clear();
-        if (!redrawn()) {
-            size(group);
-        }
-        page(group, "Controller", this::controllers, page -> {
-            buttons(page, Rows.group(page.groups, "Buttons"));
-            if (redrawn()) {
-                ViewGroup play = Rows.group(page.groups, "During play");
-                toggle(page, play, "Free camera", "free_camera", true,
-                        "On. The right stick looks in every direction, B centers", "Off. The right stick only turns left and right");
-                toggle(page, play, "Start turns on the battle menu", "battle_menu", true,
-                        "On. Every turn starts at Skill", "Off. A turn opens the list you used last");
-            }
-        });
+        size(group);
+        page(group, "Controller", this::controllers, page -> buttons(page, Rows.group(page.groups, "Buttons")));
         page(group, "Display", () -> read().get("resolution", "4") + "x"
-                + (redrawn() || has(kit -> kit.wide) ? ", " + read().get("aspect", "16:9") : "")
-                + (redrawn() ? read().get("interpolation", true) ? ", smooth motion" : ""
-                : has(kit -> kit.smooth) && read().get("frame_rate", "30").equals("60") ? ", 60 FPS" : ""), page -> picture(page, Rows.group(page.groups, "Picture")));
+                + (has(kit -> kit.wide) ? ", " + read().get("aspect", "16:9") : "")
+                + (has(kit -> kit.smooth) && read().get("frame_rate", "30").equals("60") ? ", 60 FPS" : ""), page -> picture(page, Rows.group(page.groups, "Picture")));
         overlay(group);
         sound(group);
         refresh();
@@ -95,7 +75,7 @@ final class Options {
     }
 
     private void sound(ViewGroup group) {
-        page(group, redrawn() ? "Sound and language" : "Sound", () -> read().get("mute", false) ? "Muted" : "Volume "
+        page(group, "Sound", () -> read().get("mute", false) ? "Muted" : "Volume "
                 + read().get("volume", "100") + "%", this::soundPage);
         refresh();
     }
@@ -122,16 +102,8 @@ final class Options {
     }
 
     void picture(Section page, ViewGroup group) {
-        choice(page, group, "Resolution", "resolution", "4", false, redrawn() ? new String[] {"1", "2", "3", "4"} : new String[] {"1", "2", "3", "4", "5", "6"},
-                redrawn() ? new String[] {"1x, the 3DS resolution", "2x", "3x", "4x, sharpest"}
-                        : new String[] {"1x, the 3DS resolution", "2x", "3x", "4x", "5x, sharpest on a 1080p screen", "6x, for larger screens"});
-        if (redrawn()) {
-            toggle(page, group, "Smooth motion", "interpolation", true,
-                    "On. Adds a picture between the game's own, up to 60 FPS", "Off. The game's own frame rate");
-            choice(page, group, "Screen shape", "aspect", "16:9", true,
-                    new String[] {"16:9", "16:10", "21:9", "5:3"}, new String[] {"16:9", "16:10", "21:9", "5:3, as on the 3DS"});
-            return;
-        }
+        choice(page, group, "Resolution", "resolution", "4", false, new String[] {"1", "2", "3", "4", "5", "6"},
+                new String[] {"1x, the 3DS resolution", "2x", "3x", "4x", "5x, sharpest on a 1080p screen", "6x, for larger screens"});
         if (has(kit -> kit.smooth)) {
             choice(page, group, "Frame rate", "frame_rate", "30", false,
                     new String[] {"30", "60"}, new String[] {"As on the 3DS, battles at 30", "60 FPS in battles too"});
@@ -169,11 +141,6 @@ final class Options {
         }
         choice(page, group, "Volume", "volume", "100", false, volumes, percents);
         toggle(page, group, "Mute", "mute", false, "On. The game is silent", "Off");
-        if (redrawn()) {
-            group = Rows.group(page.groups, "Language");
-            choice(page, group, "Game menus", "ui_locale", "en", true, Arrays.copyOf(LANGUAGES, 3), Arrays.copyOf(LANGUAGE_NAMES, 3));
-            choice(page, group, "Game text", "text_locale", "en", true, LANGUAGES, LANGUAGE_NAMES);
-        }
     }
 
     void refresh() {

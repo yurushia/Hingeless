@@ -6950,12 +6950,17 @@ impl Hardware {
     /// an image a held buffer is read or written through at another width, width by height
     /// pixels at the render scale, rows bottom first as a surface's, made once for each size.
     fn held_image(&mut self, (width, height): (u32, u32)) -> Result<(vk::Image, TransferView), String> {
+        self.image_between((width * self.scale, height * self.scale))
+    }
+
+    /// an image of just that many pixels for steps between surfaces, made once for each size.
+    fn image_between(&mut self, (width, height): (u32, u32)) -> Result<(vk::Image, TransferView), String> {
         if let Some((_, image)) = self.held_images.iter().find(|(size, _)| *size == (width, height)) {
             return Ok((image.image, image.transfer_view()));
         }
         self.end_rendering();
         let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
-        let image = self.image(width * self.scale, height * self.scale, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
+        let image = self.image(width, height, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
         let made = (image.image, image.transfer_view());
         self.held_images.push(((width, height), image));
         Ok(made)
@@ -7181,8 +7186,10 @@ impl Hardware {
     /// an output skipping as much as the input (output_skip = skip) is a buffer as wide as
     /// the input's, the rectangle copied into its first columns and the rest left as they
     /// are: Echoes copies its battle scene's 240 shown columns of 256 into a buffer of its
-    /// own each frame of a swirl, for the next frame to draw over. false for anything
-    /// else, for the CPU.
+    /// own each frame of a swirl, for the next frame to draw over. and the other way round,
+    /// whole rows of tiles without a skip into a wider buffer, whose last columns stay as they
+    /// are: Shin Megami Tensei IV copies its 480 wide scene into a texture 512 wide every frame
+    /// for its glow. false for anything else, for the CPU.
     pub(crate) fn strided_texture_copy<M: GpuMemory>(
         &mut self,
         memory: &mut M,
@@ -7192,7 +7199,8 @@ impl Hardware {
         (line, skip, output_skip): (u32, u32, u32),
     ) -> Result<bool, String> {
         self.materialize_clears();
-        if line == 0 || skip == 0 || !size.is_multiple_of(line) || (output_skip != 0 && output_skip != skip) {
+        let widens = skip == 0 && output_skip != 0;
+        if line == 0 || (skip == 0 && !widens) || !size.is_multiple_of(line) || (output_skip != 0 && output_skip != skip && !widens) {
             return Ok(false);
         }
         let lines = size / line;
@@ -7225,6 +7233,12 @@ impl Hardware {
             let s = &self.surfaces[source];
             (s.addr, s.width, s.height)
         };
+        // the width the output has, its skip whole tiles of it
+        let bpp = format.bytes_per_pixel() as u32;
+        if widens && !output_skip.is_multiple_of(64 * bpp) {
+            return Ok(false);
+        }
+        let output_width = if widens { width + output_skip / (8 * bpp) } else if output_skip == 0 { width } else { sw };
         // laid out as the input, the output buffer is the input's width: one inside the
         // input's own buffer would be a second surface over its memory, which the CPU has
         // to sort out
@@ -7234,7 +7248,8 @@ impl Hardware {
         self.begin()?;
         let target = loop {
             let source_again = self.surface_rows(memory, sa, (sw, sh), kind, true, Some((y, y + height)), false, false)?;
-            let target = self.surface(memory, output, (if output_skip == 0 { width } else { sw }, height), kind, true)?;
+            // every row of a wider one is written, its last columns keep what they have
+            let target = self.surface_rows(memory, output, (output_width, height), kind, true, Some((0, height)), widens, false)?;
             if source_again != source || target == source {
                 return Ok(false);
             }
@@ -7336,6 +7351,9 @@ impl Hardware {
         if held_input.is_some() || held_output.is_some() {
             return self.held_transfer(memory, t, held_input, held_output);
         }
+        if self.halve_in_place(memory, t)? {
+            return Ok(true);
+        }
         let Some((addr, input_size, row)) = self.transfer_input(memory, t)? else {
             return Ok(false);
         };
@@ -7384,7 +7402,7 @@ impl Hardware {
             t.scale.0 as i32,
             t.scale.1 as i32,
             t.flip as i32,
-            format_index(t.input_format),
+            if t.keep_alpha { format_index(ColorFormat::Rgba8) } else { format_index(t.input_format) },
             // RGBA8's quantizing keeps everything, alpha too
             if t.keep_alpha { format_index(ColorFormat::Rgba8) } else { format_index(t.output_format) },
             row as i32 * n,
@@ -7452,6 +7470,94 @@ impl Hardware {
         if !t.output_tiled {
             self.submit()?;
         }
+        Ok(true)
+    }
+
+    /// a tiled buffer halved both ways into its own memory, on the GPU: into an image of its own
+    /// first, which then becomes the smaller buffer, what the bigger one drew there gone as the
+    /// console would write over it. Shin Megami Tensei IV makes its glow this way, from 512 to
+    /// 64 pixels in three steps every frame. the input can have more rows than the GPU holds,
+    /// where its texture is taller than the scene copied into it: those rows are no part of the
+    /// picture and the output's stay as they are. the output goes over the input's start, or
+    /// into those rows, or right behind it. it is made of the console's pixels, smoothed up to
+    /// the scale: a glow made of scaled pixels spreads less far than the title means it to.
+    /// false for anything else, for the usual way.
+    fn halve_in_place<M: GpuMemory>(&mut self, memory: &mut M, t: &Transfer) -> Result<bool, String> {
+        let rows = t.copy.1 * 2;
+        let (size, kind) = ((t.output_width, t.output_height), Kind::Color(t.input_format));
+        let halves = t.output >= t.input && !t.input_linear && t.output_tiled && t.input_format == t.output_format && t.scale == (2, 2) && !t.flip;
+        if !halves || t.keep_alpha || self.twins || t.copy != size || t.input_width != size.0 * 2 {
+            return Ok(false);
+        }
+        let Some(found) = (0..self.surfaces.len()).find(|&i| {
+            let s = &self.surfaces[i];
+            !s.retired && s.addr == t.input && s.width == t.input_width && s.kind == kind && s.tiled && s.dirty.is_some_and(|(first, _)| first == 0) && s.stale.is_none()
+        }) else {
+            return Ok(false);
+        };
+        let height = self.surfaces[found].height;
+        // whole tiles of the output come from the rows held
+        let held = height.min(rows);
+        let (end, all) = (t.input + held * self.surfaces[found].row_bytes(), t.input + rows * self.surfaces[found].row_bytes());
+        if t.output != t.input && !(end..=all).contains(&t.output) {
+            return Ok(false);
+        }
+        // a picture of the same kind there would be the rest of this one, unless it is what this
+        // halving left the last time
+        let rest = |s: &Surface| s.kind == kind && s.addr != t.output && s.dirty_overlaps(end, all - end);
+        if !held.is_multiple_of(16) || (end < all && self.surfaces.iter().any(rest)) {
+            return Ok(false);
+        }
+        self.begin()?;
+        let source = self.surface_rows(memory, t.input, (t.input_width, height), kind, true, Some((0, held)), false, false)?;
+        if self.squeezed(source) || self.surfaces[source].twinned {
+            return Ok(false);
+        }
+        // the console's pixels, each the average of all the scaled ones under it
+        let done = (size.0, held / 2);
+        let (image, view) = self.image_between(done)?;
+        let n = self.scale;
+        let constants: [i32; TRANSFER_CONSTANTS] = [
+            done.0 as i32,
+            done.1 as i32,
+            (held * n) as i32,
+            done.1 as i32,
+            2 * n as i32,
+            2 * n as i32,
+            0,
+            // rounded down once a step, as the title's glow counts on, and not the pixels smoothed
+            // up from the last step again
+            format_index(ColorFormat::Rgba8),
+            format_index(t.output_format),
+            0,
+            (height * n) as i32,
+            0,
+        ];
+        self.dispatch_transfer((self.surfaces[source].image.transfer_view(), view), constants, done)?;
+        let target = self.surface_rows(memory, t.output, size, kind, true, Some((0, size.1)), true, false)?;
+        self.end_rendering();
+        self.materialize_clears();
+        self.barrier();
+        self.mark(Work::Copy, false);
+        let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+        let corner = |x: u32, y: u32, z: i32| vk::Offset3D { x: x as i32, y: y as i32, z };
+        // images hold rows bottom first, so the first ones are the last of the image
+        let region = [vk::ImageBlit::default()
+            .src_subresource(layers)
+            .src_offsets([corner(0, 0, 0), corner(done.0, done.1, 1)])
+            .dst_subresource(layers)
+            .dst_offsets([corner(0, (size.1 - done.1) * n, 0), corner(size.0 * n, size.1 * n, 1)])];
+        // SAFETY: recording, outside rendering, between two color images in the general layout
+        // made for transfers, both regions inside theirs
+        unsafe {
+            self.unfenced = true;
+            self.device.cmd_blit_image(self.commands, image, vk::ImageLayout::GENERAL, self.surfaces[target].image.image, vk::ImageLayout::GENERAL, &region, vk::Filter::LINEAR);
+        }
+        self.uploads = true;
+        self.surfaces[target].changed();
+        self.surfaces[target].guard_writes(memory);
+        self.overdrawn(target, (0, size.1), None);
+        self.capture(target)?;
         Ok(true)
     }
 
@@ -7576,7 +7682,7 @@ impl Hardware {
             t.scale.0 as i32,
             t.scale.1 as i32,
             0,
-            format_index(t.input_format),
+            if t.keep_alpha { format_index(ColorFormat::Rgba8) } else { format_index(t.input_format) },
             // RGBA8's quantizing keeps everything, alpha too
             if t.keep_alpha { format_index(ColorFormat::Rgba8) } else { format_index(t.output_format) },
             from_row as i32 * n,

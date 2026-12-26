@@ -67,15 +67,16 @@ pub(crate) struct Saved {
 
 /// changes the registers for a draw into the bottom screen's buffer while the layer is on, as the
 /// module says, and gives back what to restore. drew_button says whether a button came before it
-/// in this picture, and is set when this one is a button.
-pub(crate) fn patch(registers: &mut [u32], drew_button: &mut bool) -> Saved {
+/// in this picture, and is set when this one is a button. named says that the frontend names what to
+/// leave out (raster::sprites), and nothing here is a background.
+pub(crate) fn patch(registers: &mut [u32], drew_button: &mut bool, named: bool) -> Saved {
     let saved = Saved {
         blend: registers[REG_BLEND_FUNC],
         operation: registers[REG_COLOR_OPERATION],
         mask: registers[REG_DEPTH_COLOR_MASK],
     };
     let blending = saved.operation & BLEND_MODE == BLENDING;
-    match role(registers) {
+    match if named { Role::Button } else { role(registers) } {
         Role::Background if !*drew_button => {
             // ZERO for all four factors, added: transparent black where it covers
             registers[REG_COLOR_OPERATION] = (saved.operation & !BLEND_MODE) | BLENDING;
@@ -185,17 +186,17 @@ mod tests {
     fn a_background_clears_before_any_button_and_is_left_out_after_one() {
         let mut drew = false;
         let mut first = draw(0xC, 0);
-        let saved = patch(&mut first, &mut drew);
+        let saved = patch(&mut first, &mut drew, false);
         assert_eq!(first[REG_BLEND_FUNC], 0);
         assert_eq!(first[REG_COLOR_OPERATION] & BLEND_MODE, BLENDING);
         assert!(!drew);
         let mut button = draw(0x0, 0);
-        patch(&mut button, &mut drew);
+        patch(&mut button, &mut drew, false);
         assert!(drew);
         // colour as the title blends it, alpha added up
         assert_eq!(button[REG_BLEND_FUNC], 0x7176_0000);
         let mut late = draw(0x4, 0x2200);
-        patch(&mut late, &mut drew);
+        patch(&mut late, &mut drew, false);
         assert_eq!(late[REG_DEPTH_COLOR_MASK] & WRITES, 0);
         assert_eq!(late[REG_BLEND_FUNC], 0x7676_0000);
         restore(&mut first, saved);
@@ -207,11 +208,11 @@ mod tests {
         let mut drew = false;
         let mut additive = draw(0x0, 0);
         additive[REG_BLEND_FUNC] = 0x7616_0000; // SRC_ALPHA, ONE
-        patch(&mut additive, &mut drew);
+        patch(&mut additive, &mut drew, false);
         assert_eq!(additive[REG_BLEND_FUNC], 0x7616_0000);
         let mut logic = draw(0x0, 0);
         logic[REG_COLOR_OPERATION] = 0x00E4_0000;
-        patch(&mut logic, &mut drew);
+        patch(&mut logic, &mut drew, false);
         assert_eq!(logic[REG_BLEND_FUNC], 0x7676_0000);
     }
 

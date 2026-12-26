@@ -33,27 +33,27 @@ pub extern "system" fn Java_app_onescreen_Native_log(mut env: JNIEnv, _: JClass,
     guarded((), || log_file::start(&path));
 }
 
+fn words(env: &mut JNIEnv, array: &JObjectArray) -> Vec<String> {
+    let mut words = Vec::new();
+    for at in 0..env.get_array_length(array).unwrap_or(0) {
+        if let Ok(word) = env.get_object_array_element(array, at) {
+            words.push(text(env, &JString::from(word)));
+        }
+    }
+    words
+}
+
 /// starts the game with settings, names and values in turn. it waits for a window.
 #[no_mangle]
 pub extern "system" fn Java_app_onescreen_Native_start(mut env: JNIEnv, _: JClass, settings: JObjectArray) {
-    let mut words = Vec::new();
-    for at in 0..env.get_array_length(&settings).unwrap_or(0) {
-        if let Ok(word) = env.get_object_array_element(&settings, at) {
-            words.push(text(&mut env, &JString::from(word)));
-        }
-    }
+    let words = words(&mut env, &settings);
     guarded((), || game::start(&words));
 }
 
 /// takes new settings, some of which wait for a restart.
 #[no_mangle]
 pub extern "system" fn Java_app_onescreen_Native_configure(mut env: JNIEnv, _: JClass, settings: JObjectArray) {
-    let mut words = Vec::new();
-    for at in 0..env.get_array_length(&settings).unwrap_or(0) {
-        if let Ok(word) = env.get_object_array_element(&settings, at) {
-            words.push(text(&mut env, &JString::from(word)));
-        }
-    }
+    let words = words(&mut env, &settings);
     guarded((), || game::configure(&words));
 }
 

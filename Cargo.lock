@@ -1212,6 +1212,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hingeless-android"
+version = "0.7.1"
+dependencies = [
+ "ash",
+ "jni 0.21.1",
+ "libc",
+ "libloading",
+ "log",
+ "ndk",
+ "ndk-sys",
+ "player",
+ "raw-window-handle",
+ "serde_json",
+ "zakuro-common",
+ "zakuro-core",
+ "zakuro-fs",
+ "zakuro-gpu",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2026,26 +2046,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
-name = "onescreen-android"
-version = "0.7.0"
-dependencies = [
- "ash",
- "jni 0.21.1",
- "libc",
- "libloading",
- "log",
- "ndk",
- "ndk-sys",
- "player",
- "raw-window-handle",
- "serde_json",
- "zakuro-common",
- "zakuro-core",
- "zakuro-fs",
- "zakuro-gpu",
-]
-
-[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2112,6 +2112,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 name = "player"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "env_logger",
  "image",
  "log",

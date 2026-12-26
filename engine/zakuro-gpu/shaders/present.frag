@@ -29,6 +29,8 @@ layout(push_constant) uniform Crop {
     vec2 size;
     float radius;
     float soft;
+    // above 0, the piece keeps what it has transparent, its colour premultiplied
+    float clear;
 #endif
 #ifdef STEREO
     // how the eyes are shown, 1 in red and cyan, 2 on alternate rows,
@@ -109,7 +111,10 @@ void main() {
         colour = vec4((int(gl_FragCoord.y) & 1) == 0 ? left : right, 1.0);
     }
 #elif defined(PANEL)
-    vec4 piece = crop.veil > 0.0 ? vec4(0.0, 0.0, 0.0, crop.veil) : vec4(shown(screen, crop.area, crop.bounds).rgb, 1.0);
+    vec4 piece = crop.veil > 0.0 ? vec4(0.0, 0.0, 0.0, crop.veil) : shown(screen, crop.area, crop.bounds);
+    if (crop.veil <= 0.0 && crop.clear <= 0.0) {
+        piece.a = 1.0;
+    }
     colour = piece * covered();
 #else
     colour = vec4(shown(screen, crop.area, crop.bounds).rgb, 1.0);

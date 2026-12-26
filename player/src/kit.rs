@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer};
 use zakuro_core::cheats::{is_code, Cheat};
 use zakuro_core::enhancements::{self, Enhancement};
-use zakuro_gpu::{Sprite, SpriteTexture, NO_TEXTURE};
+use zakuro_core::orbit::Camera;
+use zakuro_gpu::{Hidden, Sprite, SpriteTexture, NO_TEXTURE};
 
 /// the version of the format this program reads. raise it when kits need something older programs lack.
 const FORMAT: u32 = 1;
@@ -34,7 +35,14 @@ pub struct Kit {
     /// enhancements the engine does not come with.
     #[serde(default)]
     pub patches: Vec<Patch>,
+    /// where the game's code turns the camera, for the right stick to turn it all the way around. only games on
+    /// the engine of Shin Megami Tensei IV have it.
+    pub camera: Option<Camera>,
     pub markers: BTreeMap<String, Marker>,
+    /// markers of what the game draws and the player is not to see, such as the sheet behind a menu. with any, the
+    /// bottom screen is drawn on transparency, and panels show what is left.
+    #[serde(default)]
+    pub hide: Vec<String>,
     #[serde(default)]
     pub pages: BTreeMap<String, Page>,
     #[serde(default)]
@@ -97,11 +105,16 @@ pub enum Range {
 }
 
 impl Range {
-    fn holds(self, value: f32) -> bool {
+    fn bounds(self) -> [f32; 2] {
         match self {
-            Range::Near(at) => (value - at).abs() <= 0.03,
-            Range::Between([low, high]) => (low..=high).contains(&value),
+            Range::Near(at) => [at - 0.03, at + 0.03],
+            Range::Between(bounds) => bounds,
         }
+    }
+
+    fn holds(self, value: f32) -> bool {
+        let [low, high] = self.bounds();
+        (low..=high).contains(&value)
     }
 }
 
@@ -186,6 +199,12 @@ pub struct PanelSpec {
     /// a marker it needs.
     pub when: Option<String>,
     pub follow: Option<Follow>,
+    /// cut the panel down to the box around these markers inside `from`, and leave it out when there are none.
+    #[serde(default)]
+    pub around: Vec<String>,
+    /// how much more than that box, sideways and up and down.
+    #[serde(default)]
+    pub pad: [f32; 2],
 }
 
 /// the piece moves on the bottom screen with a marker, whose left top corner rests here.
@@ -266,11 +285,9 @@ pub fn install(data: &Path, file: &Path) -> Result<Kit, String> {
     let kit = Kit::read(file)?;
     let folder = folder(data);
     let place = folder.join(format!("{}.toml", kit.title_ids[0].to_uppercase()));
-    let partial = place.with_extension("new");
     std::fs::create_dir_all(&folder)
         .and_then(|()| std::fs::read(file))
-        .and_then(|text| std::fs::write(&partial, text))
-        .and_then(|()| std::fs::rename(&partial, &place))
+        .and_then(|text| crate::replace(&place, &text))
         .map_err(|error| format!("the kit could not be kept, {error}"))?;
     Ok(kit)
 }
@@ -344,6 +361,12 @@ impl Kit {
         })
     }
 
+    /// what to leave out, for the engine.
+    pub fn hidden(&self) -> Vec<Hidden> {
+        let hidden = |marker: &Marker| Hidden { bottom: marker.screen == Screen::Bottom, texture: marker.texture, at: marker.at.map(Range::bounds) };
+        self.hide.iter().map(|name| hidden(&self.markers[name])).collect()
+    }
+
     pub fn textures(&self) -> Vec<SpriteTexture> {
         let mut textures: Vec<_> = self.markers.values().map(|marker| marker.texture).collect();
         textures.sort();
@@ -370,6 +393,13 @@ impl Kit {
             }
         }
         let marker = |name: &String| self.markers.contains_key(name).then_some(()).ok_or_else(|| format!("there is no marker '{name}'"));
+        if let Some(camera) = &self.camera {
+            let at = camera.at;
+            if [at.control, at.walk, at.place].iter().any(|at| at % 4 != 0 || !(0x100000..0x4000000).contains(at)) {
+                return Err("control, walk and place of the camera have to be where functions of the game begin".into());
+            }
+        }
+        self.hide.iter().try_for_each(marker)?;
         for (name, page) in &self.pages {
             marker(&page.marker)?;
             if f32::from(page.tap.0) >= BOTTOM[0] || f32::from(page.tap.1) >= BOTTOM[1] {
@@ -387,6 +417,7 @@ impl Kit {
             }
             moment.avoid.iter().chain(moment.panels.iter().filter_map(|panel| panel.when.as_ref())).try_for_each(marker)?;
             moment.panels.iter().filter_map(|panel| panel.follow.as_ref()).try_for_each(|follow| marker(&follow.marker))?;
+            moment.panels.iter().flat_map(|panel| &panel.around).try_for_each(marker)?;
             if let Some(page) = moment.page.as_ref().filter(|page| !self.pages.contains_key(*page)) {
                 return Err(format!("there is no page '{page}'"));
             }
@@ -396,8 +427,11 @@ impl Kit {
                 if !(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= BOTTOM[0] && y + h <= BOTTOM[1]) {
                     return Err(format!("a panel of '{}' is cut from outside the bottom screen, which is 320 by 240: {:?}", moment.name, panel.from));
                 }
-                if !(0.1..=4.0).contains(&panel.size) || !(0.0..=120.0).contains(&panel.round) || !panel.shift.iter().all(|by| (-400.0..=400.0).contains(by)) {
-                    return Err(format!("a panel of '{}' has a size, round or shift that makes no sense", moment.name));
+                if panel.follow.is_some() && !panel.around.is_empty() {
+                    return Err(format!("a panel of '{}' has both follow and around, and can only have one", moment.name));
+                }
+                if !(0.1..=4.0).contains(&panel.size) || !panel.pad.iter().all(|by| (0.0..=320.0).contains(by)) || !(0.0..=120.0).contains(&panel.round) || !panel.shift.iter().all(|by| (-400.0..=400.0).contains(by)) {
+                    return Err(format!("a panel of '{}' has a size, round, pad or shift that makes no sense", moment.name));
                 }
             }
         }
@@ -452,7 +486,7 @@ mod tests {
 
     #[test]
     fn an_installed_kit_goes_before_the_built_in_one() {
-        let data = std::env::temp_dir().join(format!("onescreen-kits-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("hingeless-kits-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).unwrap();
         let awakening = 0x0004_0000_000A_0500;
@@ -478,6 +512,17 @@ mod tests {
         std::fs::write(&file, "title_ids = []").unwrap();
         assert!(install(&data, &file).is_err() && !kept.exists());
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_kit_names_what_to_hide_and_where_the_camera_is() {
+        let kit = Kit::built_in(0x0004_0000_000E_5C00).unwrap();
+        assert_eq!(kit.hidden().len(), kit.hide.len());
+        assert_eq!(kit.camera.unwrap().at.place, 0x276CAC);
+        let wrong = EXAMPLE.replace("[markers]", "[camera]\nbuild = \"rev0\"\nat = { control = 5, walk = 5, place = 5, walker = 0, follow = 0, scene = 0, lock = 0, options = 0, zoom = 0 }\n[markers]");
+        assert!(Kit::parse(&wrong).unwrap_err().contains("camera"));
+        let wrong = EXAMPLE.replace("[markers]", "hide = [\"nowhere\"]\n[markers]").replacen("moments = []\n", "", 1);
+        assert!(Kit::parse(&wrong).is_err());
     }
 
     #[test]

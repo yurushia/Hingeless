@@ -48,7 +48,7 @@ final class Update {
 
     private String installed() {
         try {
-            return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName.split("-")[0];
+            return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException(e);
         }

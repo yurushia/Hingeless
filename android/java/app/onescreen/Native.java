@@ -23,7 +23,7 @@ final class Native {
 
     static void load() throws IOException {
         try {
-            System.loadLibrary("onescreen");
+            System.loadLibrary("hingeless");
         } catch (UnsatisfiedLinkError e) {
             throw new IOException("Hingeless's engine cannot start on this device. It needs a 64-bit ARM processor.\n\n" + e.getMessage(), e);
         }

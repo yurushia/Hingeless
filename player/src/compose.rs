@@ -22,7 +22,10 @@ pub fn compose(top: &RgbaImage, bottom: &RgbaImage, panels: &[Panel], width: u32
         cover(&mut out, [x, y, w, h], radius, 0.0, |u, v| {
             let at = |share: f32, size: u32| ((share * size as f32) as u32).min(size - 1);
             let pixel = piece.get_pixel(at(u, piece.width()), at(v, piece.height()));
-            ([pixel[0], pixel[1], pixel[2]].map(f32::from), 1.0)
+            let rgb = [pixel[0], pixel[1], pixel[2]].map(f32::from);
+            // its colour comes multiplied by its alpha
+            let alpha = if panel.clear { pixel[3] as f32 / 255.0 } else { 1.0 };
+            (if alpha > 0.0 { rgb.map(|c| c / alpha) } else { rgb }, alpha)
         });
     }
     out.pixels_mut().for_each(|pixel| pixel[3] = 255);
@@ -51,7 +54,7 @@ fn cover(out: &mut RgbaImage, [x, y, w, h]: [f32; 4], radius: f32, soft: f32, co
             let alpha = alpha * covered;
             let pixel = out.get_pixel_mut(px, py);
             for (channel, new) in pixel.0.iter_mut().zip(rgb) {
-                *channel = (*channel as f32 * (1.0 - alpha) + new * alpha).round() as u8;
+                *channel = (*channel as f32 * (1.0 - alpha) + new * alpha).round().clamp(0.0, 255.0) as u8;
             }
         }
     }

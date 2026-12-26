@@ -15,6 +15,13 @@ const PARTS: [&str; 8] = ["romfs", "romfs_ext", "exefs", "ips", "code.bin", "cod
 /// the parts of it that change the game's code.
 const CODE: [&str; 4] = ["code.bin", "code.ips", "code.bps", "ips"];
 
+/// the longest name of a mod or texture pack.
+const LONGEST: usize = 80;
+
+fn changes_code(part: &str) -> bool {
+    CODE.contains(&part) || part == "exefs"
+}
+
 /// how far an install is, and whether it should stop.
 #[derive(Default)]
 pub struct Progress {
@@ -72,7 +79,26 @@ impl Library {
     /// the mods in the order they go on, a later one winning where two change the same file.
     pub fn mods(&self) -> Vec<Mod> {
         let listed = fs::read(self.kept.join("mods.json")).ok().and_then(|text| serde_json::from_slice::<Vec<Mod>>(&text).ok());
-        listed.unwrap_or_default().into_iter().filter(|m| self.mod_dir(&m.name).is_dir()).collect()
+        match listed {
+            Some(mods) => mods.into_iter().filter(|m| self.mod_dir(&m.name).is_dir()).collect(),
+            None => self.find_mods(),
+        }
+    }
+
+    /// what is installed when the list is damaged or gone. which were on is lost with it, so all go off.
+    fn find_mods(&self) -> Vec<Mod> {
+        let folders = entries(&self.kept.join("mods")).into_iter().filter(|entry| entry.path().is_dir());
+        let mut mods: Vec<Mod> = folders
+            .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+            .map(|(name, dir)| Mod { name, on: false, code: PARTS.iter().any(|part| changes_code(part) && child(&dir, part).is_some()) })
+            .collect();
+        mods.sort_by_key(|m| m.name.to_lowercase());
+        if !mods.is_empty() {
+            if let Err(error) = self.save(&mods) {
+                log::warn!("the list of mods was not made again, {error}");
+            }
+        }
+        mods
     }
 
     pub fn packs(&self) -> Vec<TexturePack> {
@@ -133,8 +159,8 @@ impl Library {
         let several = roots.len() > 1;
         let mut mods = self.mods();
         for root in &roots {
-            let part = root.file_name().and_then(|part| part.to_str()).filter(|_| several);
-            let name = part.map_or(name.clone(), |part| format!("{name} - {}", clean(part)));
+            let part = root.iter().rev().filter_map(|part| part.to_str()).find(|part| title_id(Path::new(part)).is_none()).filter(|_| several);
+            let name = part.map_or(name.clone(), |part| joined(&name, part));
             let target = self.mod_dir(&name);
             remove(&target)?;
             let mut code = false;
@@ -143,7 +169,7 @@ impl Library {
                     let to = target.join(part);
                     make(&target)?;
                     fs::rename(&source, &to).map_err(|error| cannot("install", &to, error))?;
-                    code |= CODE.contains(&part) || part == "exefs";
+                    code |= changes_code(part);
                 }
             }
             // one of several is most often a choice between them
@@ -184,6 +210,10 @@ impl Library {
     /// turns a texture pack on, and any other off: the engine tells the pictures of two apart by nothing.
     pub fn turn_pack(&self, name: &str, on: bool) -> Result<(), String> {
         let (active, kept) = (self.active.join("textures"), self.kept.join("textures"));
+        // before anything goes off
+        if on && !active.join(checked(name)?).is_dir() && !kept.join(name).is_dir() {
+            return Err("This texture pack is not installed.".into());
+        }
         make(&active)?;
         make(&kept)?;
         for entry in entries(&active) {
@@ -192,7 +222,7 @@ impl Library {
             }
         }
         if on {
-            fs::rename(kept.join(checked(name)?), active.join(name)).map_err(|error| cannot("turn on", &kept.join(name), error))?;
+            fs::rename(kept.join(name), active.join(name)).map_err(|error| cannot("turn on", &kept.join(name), error))?;
         }
         Ok(())
     }
@@ -260,9 +290,8 @@ impl Library {
         }
         remove(&staging)?;
         let list = self.kept.join("mods.json");
-        let partial = self.kept.join("mods.json.new");
         let text = serde_json::to_vec_pretty(mods).expect("a list of names");
-        fs::write(&partial, text).and_then(|()| fs::rename(&partial, &list)).map_err(|error| cannot("write", &list, error))
+        crate::replace(&list, &text).map_err(|error| cannot("write", &list, error))
     }
 }
 
@@ -306,13 +335,23 @@ fn name_of(path: &Path) -> String {
 
 fn clean(name: &str) -> String {
     let name: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
-    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    if name.is_empty() { "mod".into() } else { name.chars().take(80).collect() }
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let name: String = name.trim_matches(edge).chars().take(LONGEST).collect();
+    let name = name.trim_end_matches(edge);
+    if name.is_empty() { "mod".into() } else { name.into() }
 }
 
-/// a name from outside, which has to be one clean() makes.
+/// the name of one of several mods in a file. a long file name gives way, as the part tells them apart.
+fn joined(name: &str, part: &str) -> String {
+    let part = clean(part);
+    let room = LONGEST.saturating_sub(part.chars().count() + 3);
+    let name: String = name.chars().take(room).collect();
+    clean(&format!("{} - {part}", name.trim_end()))
+}
+
+/// a name from outside, which must not lead out of its folder.
 fn checked(name: &str) -> Result<&str, String> {
-    if clean(name) == name { Ok(name) } else { Err(format!("{name} is not the name of a mod.")) }
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) { Err(format!("{name} is not the name of a mod.")) } else { Ok(name) }
 }
 
 fn unpack(from: &Path, to: &Path, progress: &Progress) -> Result<(), String> {
@@ -446,7 +485,7 @@ mod tests {
 
     impl Folder {
         fn new(test: &str) -> Folder {
-            let path = std::env::temp_dir().join(format!("onescreen-mods-{}-{test}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("hingeless-mods-{}-{test}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Folder(path)
@@ -545,6 +584,65 @@ mod tests {
         assert_eq!(folder.active("romfs/a"), None);
         library.turn_mod("Pick - Hard", true).unwrap();
         assert_eq!(folder.active("romfs/a").as_deref(), Some("hard"));
+    }
+
+    #[test]
+    fn several_mods_keep_apart_however_they_are_packed() {
+        let folder = Folder::new("apart");
+        let library = folder.library();
+        let names = |library: &Library| library.mods().into_iter().map(|m| m.name).collect::<Vec<_>>();
+        let (easy, hard) = ("Easy/00040000000A0500/romfs/a", "Hard/00040000000A0500/romfs/a");
+        library.install(&folder.zip("Pick.zip", &[(easy, "easy"), (hard, "hard")]), &Progress::new()).unwrap();
+        assert_eq!(names(&library), ["Pick - Easy", "Pick - Hard"]);
+        library.install(&folder.zip(&format!("{}.zip", "x".repeat(90)), &[(easy, "easy"), (hard, "hard")]), &Progress::new()).unwrap();
+        let long = names(&library).split_off(2);
+        assert!(long[0].ends_with("x - Easy") && long[1].ends_with("x - Hard") && long.iter().all(|name| name.len() == LONGEST));
+    }
+
+    #[test]
+    fn a_long_name_installs_and_comes_off_again() {
+        let folder = Folder::new("long");
+        let library = folder.library();
+        let progress = Progress::new();
+        let texture = "tex1_8x8_0000000000000001_13.png";
+        // the 80th character is a space
+        let long = format!("{} and more.zip", "a".repeat(LONGEST - 1));
+        library.install(&folder.zip(&long, &[(texture, "png"), ("romfs/a", "a")]), &progress).unwrap();
+        let name = "a".repeat(LONGEST - 1);
+        assert_eq!((library.packs()[0].name.as_str(), library.packs()[0].on, library.mods()[0].name.as_str()), (name.as_str(), true, name.as_str()));
+        library.remove_pack(&name).unwrap();
+        library.remove_mod(&name).unwrap();
+        // version 0.7.0 and before could leave a name that ends in a space
+        let old = format!("{name} ");
+        make(&folder.0.join("data/library/00040000000A0500/textures").join(&old)).unwrap();
+        library.remove_pack(&old).unwrap();
+        assert!(library.packs().is_empty() && library.mods().is_empty());
+    }
+
+    #[test]
+    fn a_pack_that_cannot_go_on_leaves_the_other_on() {
+        let folder = Folder::new("stays");
+        let library = folder.library();
+        library.install(&folder.zip("HD.zip", &[("tex1_8x8_0000000000000001_13.png", "png")]), &Progress::new()).unwrap();
+        library.turn_pack("Gone", true).unwrap_err();
+        library.turn_pack("../HD", true).unwrap_err();
+        assert!(library.packs()[0].on);
+    }
+
+    #[test]
+    fn a_damaged_list_is_made_again_from_the_mods() {
+        let folder = Folder::new("damaged");
+        let library = folder.library();
+        library.install(&folder.zip("One.zip", &[("romfs/a", "one")]), &Progress::new()).unwrap();
+        library.install(&folder.zip("Two.zip", &[("code.ips", "2")]), &Progress::new()).unwrap();
+        fs::write(folder.0.join("data/library/00040000000A0500/mods.json"), "").unwrap();
+        let found = [Mod { name: "One".into(), on: false, code: false }, Mod { name: "Two".into(), on: false, code: true }];
+        assert_eq!(library.mods(), found);
+        // the game plays without them too, as the list says
+        assert_eq!((folder.active("romfs/a"), folder.active("ips/001-0-code.ips")), (None, None));
+        library.turn_mod("One", true).unwrap();
+        assert_eq!(folder.active("romfs/a").as_deref(), Some("one"));
+        assert_eq!(library.mods().len(), 2);
     }
 
     #[test]

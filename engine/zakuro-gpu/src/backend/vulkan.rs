@@ -30,7 +30,7 @@ const FRAG_CONSTANTS_OFFSET: u32 = 16;
 const CONSTANTS: u32 = 36;
 const STEREO_CONSTANTS: u32 = 80;
 /// a panel's: the screen's, then its veil.
-const PANEL_CONSTANTS: u32 = CONSTANTS + 20;
+const PANEL_CONSTANTS: u32 = CONSTANTS + 24;
 
 /// how many frames may be recorded before waiting on the oldest.
 const FRAMES_IN_FLIGHT: usize = 2;
@@ -1130,7 +1130,7 @@ impl VulkanPresenter {
                         if veil > 0.0 {
                             let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
                             constants.extend_from_slice(&self.filter.mode().to_le_bytes());
-                            constants.extend([veil, 0.0, 0.0, 0.0, 0.0].iter().flat_map(|c: &f32| c.to_le_bytes()));
+                            constants.extend([veil, 0.0, 0.0, 0.0, 0.0, 0.0].iter().flat_map(|c: &f32| c.to_le_bytes()));
                             set_viewport(device, command_buffer, viewport, self.extent);
                             device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
                             device.cmd_draw(command_buffer, 3, 1, 0, 0);
@@ -1146,7 +1146,7 @@ impl VulkanPresenter {
                             let draw = |place: super::Viewport, veil: f32, soft: f32| {
                                 let [width, height] = size(&place);
                                 let mut constants = constants.clone();
-                                constants.extend([veil, width, height, radius, soft].iter().flat_map(|c| c.to_le_bytes()));
+                                constants.extend([veil, width, height, radius, soft, panel.clear as u32 as f32].iter().flat_map(|c| c.to_le_bytes()));
                                 set_viewport(device, command_buffer, place, self.extent);
                                 device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
                                 device.cmd_draw(command_buffer, 3, 1, 0, 0);

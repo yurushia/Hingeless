@@ -20,17 +20,37 @@ final class FilesTest {
     }
 
     public static void main(String[] args) throws IOException {
-        File root = java.nio.file.Files.createTempDirectory("onescreen").toFile();
+        File root = java.nio.file.Files.createTempDirectory("hingeless").toFile();
         try {
             imports(new File(root, "import"));
             interrupted(new File(root, "interrupted"));
             moves(new File(root, "move"));
             backups(new File(root, "backups"));
             games(new File(root, "games"));
+            adopts(new File(root, "adopt"));
+            check("/a/New/data\n/a/OldGames/x\n/a/New".equals(
+                    Files.follow("/a/Old/data\n/a/OldGames/x\n/a/Old", new File("/a/Old"), new File("/a/New"))), "paths did not follow their folder");
         } finally {
             Files.delete(root);
         }
         System.out.println("Save transfers: all tests passed");
+    }
+
+    private static void adopts(File root) throws IOException {
+        File data = new File(root, "data");
+        File old = new File(data, "smt4");
+        Files.adopt(old, data, "T");
+        check(!new File(data, "user").exists(), "a game without old saves got some");
+        put(old, "user/savedata/T/slot1", "old");
+        put(old, "user/savedata/T.format", "form");
+        put(old, "user/savedata/U/slot1", "other");
+        Files.adopt(old, data, "T");
+        equal(read(new File(data, "user/savedata")), "{T.format=form, T/slot1=old}");
+        equal(read(new File(old, "user/savedata")), "{T.format=form, T/slot1=old, U/slot1=other}");
+        // Never over what was saved since.
+        put(data, "user/savedata/T/slot1", "new");
+        Files.adopt(old, data, "T");
+        equal(read(new File(data, "user/savedata")), "{T.format=form, T/slot1=new}");
     }
 
     private static void imports(File root) throws IOException {
@@ -50,8 +70,8 @@ final class FilesTest {
             Files.importSaves(zip, profile, null);
             equal(read(new File(profile, "user")), "{nand/config=kept, savedata/T/slot1=new}");
         }
-        // The saves before each import are both still there.
-        check(read(profile).containsValue("mine"), "the replaced saves are gone");
+        // The app backs up before it imports, see replaceSaves. No second copy is left to take up space.
+        equal(String.join(" ", new TreeSet<>(Arrays.asList(profile.list()))), "user");
 
         // Every other accepted shape: an export, the folder's contents, and one backup.
         for (String prefix : new String[] {"user/", "", "1-a/", "user\\"}) {
@@ -85,9 +105,16 @@ final class FilesTest {
         put(profile, ".restore-old/savedata/T/slot1", "mine");
         File zip = new File(profile, "saves.zip");
         zip(zip, "user/savedata/T/slot1", "new");
+        Files.recover(profile);
+        equal(read(new File(profile, "user")), "{savedata/T/slot1=mine}");
+        // One that is not interrupted leaves nothing behind.
         Files.importSaves(zip, profile, null);
+        equal(read(profile).keySet(), "[saves.zip, user/savedata/T/slot1]");
+        // Killed after the second rename. Both sets of saves stay.
+        put(profile, ".restore-old/savedata/T/slot1", "older");
+        Files.recover(profile);
         equal(read(new File(profile, "user")), "{savedata/T/slot1=new}");
-        equal(read(new File(profile, ".restore-old")), "{savedata/T/slot1=mine}");
+        check(read(profile).containsValue("older"), "the saves from before are gone");
     }
 
     private static void moves(File root) throws IOException {

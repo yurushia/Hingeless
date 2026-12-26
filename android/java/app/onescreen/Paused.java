@@ -8,7 +8,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** The narrow menu beside a paused game. Each engine's menu adds rows of its own. */
+/** The narrow menu beside a paused game. */
 abstract class Paused extends Page {
     final Hotkey hotkey;
     ViewGroup rows;

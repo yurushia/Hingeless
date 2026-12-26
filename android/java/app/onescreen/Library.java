@@ -128,9 +128,9 @@ final class Library {
         return null;
     }
 
-    /** Whether it plays on one screen: with a kit, or with the engine that is made for it. */
+    /** Whether it plays on one screen. */
     static boolean supported(String title) {
-        return Smt4.TITLE.equals(title) || kit(title) != null;
+        return kit(title) != null;
     }
 
     /** Folders to look through, one path on each line. */
@@ -170,7 +170,7 @@ final class Library {
 
     private static String known(String title) {
         Kit kit = kit(title);
-        return Smt4.TITLE.equals(title) ? Smt4.NAME : kit != null ? kit.name : null;
+        return kit != null ? kit.name : null;
     }
 
     /** The games that were added. The last one played comes first. */
@@ -194,7 +194,6 @@ final class Library {
                 names.add(kit.name);
             }
         }
-        names.add(Smt4.NAME);
         return new ArrayList<>(names);
     }
 
@@ -202,7 +201,7 @@ final class Library {
     String chosen() {
         String title = prefs.getString(TITLE, null);
         List<String> games = games();
-        return title != null && games.contains(title) ? title : games.isEmpty() ? Smt4.TITLE : games.get(0);
+        return title != null && games.contains(title) ? title : games.isEmpty() ? "" : games.get(0);
     }
 
     void choose(String title) {
@@ -217,10 +216,6 @@ final class Library {
     /** Without the words all of them begin with. */
     String shortName(String title) {
         return name(title).replaceFirst("^Fire Emblem:? ", "");
-    }
-
-    boolean hasLayout(String title) {
-        return supported(title);
     }
 
     /** What was chosen, whether or not it is still there. */

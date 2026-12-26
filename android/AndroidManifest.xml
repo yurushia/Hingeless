@@ -54,17 +54,6 @@
             android:theme="@style/Game"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode" />
 
-        <!-- SMT IV has an engine of its own, on SDL. MainActivity knows both processes by name. -->
-        <activity
-            android:name=".Smt4Activity"
-            android:process=":smt4"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@style/Game"
-            android:preferMinimalPostProcessing="true"
-            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|colorMode" />
-
         <!-- Only Android's installer reads it, while it installs an update. -->
         <provider
             android:name=".UpdateFile"
