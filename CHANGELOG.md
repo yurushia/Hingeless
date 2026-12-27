@@ -2,6 +2,10 @@
 
 What is new in each version. Changes to the 3DS engine itself are listed in [engine/CHANGES.md](engine/CHANGES.md).
 
+## 0.8.1, 27 December 2026
+
+- Echoes: the swirl into and out of a fight no longer slows down after some play, and its blur is back.
+
 ## 0.8.0, 27 December 2026
 
 - Hingeless is for the Fire Emblem games now: Awakening, Fates and Echoes. They look and play as before.

@@ -5732,6 +5732,45 @@ mod tests {
         assert!(out.as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [0, 255, 0, 255]));
     }
 
+    /// a texture taller than the buffer drawn into its start, the rest of it left by a wider
+    /// buffer the first was drawn over, takes both on the GPU, as Echoes' battle swirl reads
+    /// its scene. memory gets neither.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_texture_over_two_buffers_takes_the_rest_of_the_wider_one_on_the_gpu() {
+        const DEPTH: u32 = 0x5000;
+        // the wider buffer ends with the texture, and goes on past it
+        for (wide_height, squeezed) in [(16, false), (24, false), (16, true), (24, true)] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            hardware.set_scale(2);
+            if squeezed {
+                hardware.set_squeezed(vec![(COLOR, 16)]);
+            }
+            let mut wide = target_registers();
+            sized(&mut wide, 16, wide_height);
+            wide[REG_DEPTH_BUFFER_ADDRESS] = DEPTH >> 3;
+            let mut narrow = target_registers();
+            sized(&mut narrow, 8, 16);
+            narrow[REG_DEPTH_BUFFER_ADDRESS] = (DEPTH + 0x1000) >> 3;
+            let mut memory = ConsoleMemory::default();
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            rasterize_shaded(&wide, &mut memory, &mut resources, &cover(-0.5, RED));
+            rasterize_shaded(&narrow, &mut memory, &mut resources, &cover(-0.5, GREEN));
+            let hardware = resources.hardware.as_mut().unwrap();
+            let texture = DrawnTexture { addr: COLOR, width: 8, height: 32, format: ColorFormat::Rgba8 };
+            hardware.merge_for_texture(&mut memory, &texture);
+            assert!(hardware.holds(&texture), "the texture comes from the GPU");
+            let mut now = vec![0u8; 16 * 4 * wide_height as usize];
+            memory.read(COLOR, &mut now);
+            assert!(now.iter().all(|&b| b == 0), "nothing was written back");
+            hardware.flush(&mut memory).unwrap();
+            memory.read(COLOR, &mut now);
+            let pixels: Vec<[u8; 4]> = now.as_chunks::<4>().0.iter().map(|p| ColorFormat::Rgba8.decode(p)).collect();
+            assert!(pixels[..128].iter().all(|&p| p == [0, 255, 0, 255]), "the scene");
+            assert!(pixels[128..].iter().all(|&p| p == [255, 0, 0, 255]), "what the wider buffer left");
+        }
+    }
+
     /// memory written over rows a fill cleared of a buffer still drawn
     /// elsewhere, a DMA after the GPU was synced, is what a texture of those
     /// rows shows, and what the buffer holds once used again.

@@ -15,6 +15,9 @@ crates keep 3comp's version number, which saved states check. Changed here:
   3D frame, and each made the CPU wait for the GPU. Vulkan only.
 - zakuro-gpu, `raster/hardware.rs`, `draw`: a draw over the whole picture replaces what was there in a taller
   buffer too. Without it, Echoes' maps showed stripes of an earlier picture. Vulkan only, not `gles.rs`.
+- zakuro-gpu, `raster/hardware.rs`, `retile_plan`: takes the part a wider buffer still has newest, and buffers drawn at
+  half width too. After some play, Echoes' swirl into and out of every fight went through the CPU each frame
+  without it, at half speed and without most of the swirl. Vulkan only.
 - zakuro-core, `enhancements.txt`: a "No glow" patch for Fates.
 - zakuro-core, `services/dsp_voices.rs`: logs the length of each sound under `zakuro_core::sounds`.
 - zakuro-gpu, `Panel`: rounded corners and a soft shadow, in the Vulkan presenter only.

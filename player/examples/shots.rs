@@ -1,6 +1,6 @@
 //! Plays a recording with no window and writes the one-screen picture of some frames, and the
 //! moments the game went through.
-//! shots GAME DATA_DIR RECORDING OUT_DIR FRAMES [--state FILE] [--save-state FILE] [--at f,f] [--every n] [--size WxH] [--resolution n] [--audio] [--both] [--glow] [--smooth] [--kit FILE]
+//! shots GAME DATA_DIR RECORDING OUT_DIR FRAMES [--state FILE] [--save-state FILE] [--at f,f] [--every n] [--size WxH] [--resolution n] [--audio] [--both] [--glow] [--smooth] [--times] [--kit FILE]
 
 use std::path::PathBuf;
 
@@ -16,6 +16,7 @@ fn main() {
     let audio = args.iter().position(|arg| arg == "--audio").map(|at| args.remove(at)).is_some();
     let both = args.iter().position(|arg| arg == "--both").map(|at| args.remove(at)).is_some();
     let glow = args.iter().position(|arg| arg == "--glow").map(|at| args.remove(at)).is_some();
+    let times = args.iter().position(|arg| arg == "--times").map(|at| args.remove(at)).is_some();
     let smooth = args.iter().position(|arg| arg == "--smooth").map(|at| args.remove(at)).is_some();
     let [game, data, recording, out, frames] = &args[..] else { panic!("see the top of the file") };
     let (width, height) = size.as_deref().unwrap_or("1920x1080").split_once('x').map(|(w, h)| (w.parse().unwrap(), h.parse().unwrap())).unwrap();
@@ -44,6 +45,11 @@ fn main() {
         let began = std::time::Instant::now();
         player.frame(replay.input(frame - 1));
         let counted = zakuro_gpu::FRAME_NS.each_ref().map(|part| part.swap(0, std::sync::atomic::Ordering::Relaxed));
+        if times {
+            let (fences, waited, reads, _) = zakuro_gpu::take_wait_stats();
+            let parts: Vec<String> = counted.iter().map(|ns| format!("{:.2}", *ns as f64 / 1e6)).collect();
+            println!("time {frame} {:.2} waits {fences} {:.2} reads {reads} parts {}", began.elapsed().as_secs_f64() * 1e3, waited.as_secs_f64() * 1e3, parts.join(" "));
+        }
         if frame >= 60 {
             took += began.elapsed();
             timed += 1;

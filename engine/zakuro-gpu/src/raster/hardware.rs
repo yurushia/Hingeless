@@ -6842,15 +6842,28 @@ impl Hardware {
     fn retile_plan(&self, other: usize, index: usize) -> Option<Retile> {
         let (o, s) = (&self.surfaces[other], &self.surfaces[index]);
         // this one's memory a fill wrote over (stale) is taken again before the tiles go in
-        let plain_other = o.tiled && !o.retired && !o.twinned && o.stale.is_none() && o.cleared.is_none();
+        let plain_other = o.tiled && !o.retired && !o.twinned && o.cleared.is_none();
         let plain_index = s.tiled && !s.retired && !s.twinned && s.cleared.is_none();
-        if o.kind != s.kind || !matches!(o.kind, Kind::Color(_)) || !plain_other || !plain_index || self.squeezed(other) || self.squeezed(index) {
+        if o.kind != s.kind || !matches!(o.kind, Kind::Color(_)) || !plain_other || !plain_index {
             return None;
         }
         if !o.height.is_multiple_of(8) || !s.height.is_multiple_of(8) {
             return None;
         }
-        let (first, last) = o.dirty?;
+        let (first, last) = match o.stale {
+            None => o.dirty?,
+            // only what the other still has newest, at one end of what it drew. Echoes' battle swirl
+            // reads its 400 rows as 512, the last ones left by a buffer twice as wide whose start
+            // the scene was drawn over, and all of it went through the CPU every frame
+            Some((from, to)) => {
+                let tiles = o.row_bytes() * 8;
+                if !from.is_multiple_of(tiles) || !to.is_multiple_of(tiles) {
+                    return None;
+                }
+                let stale = (from / tiles * 8, to / tiles * 8);
+                without(o.dirty?, stale).filter(|&(a, b)| b <= stale.0 || stale.1 <= a)?
+            }
+        };
         let tile_bytes = 64 * o.kind.bytes() as i64;
         let offset = o.addr as i64 - s.addr as i64;
         if offset % tile_bytes != 0 {
@@ -6888,10 +6901,19 @@ impl Hardware {
     fn copy_retiled_tiles(&mut self, other: usize, index: usize) -> bool {
         let Some(plan) = self.retile_plan(other, index) else { return false };
         let (source, target) = (self.held_tiles(other), self.held_tiles(index));
-        self.copy_tiles(source, target, &[(plan.from, plan.start, plan.tiles)]);
+        if self.squeezed(other) || self.squeezed(index) {
+            for (from, to, tiles) in tile_moves(plan.from, source.1 / 8, plan.start, target.1 / 8, plan.tiles) {
+                self.copy_rect(other, (from.0 * 8, from.1 * 8), index, (to.0 * 8, to.1 * 8), (tiles * 8, 8));
+            }
+        } else {
+            self.copy_tiles(source, target, &[(plan.from, plan.start, plan.tiles)]);
+        }
         self.surfaces[index].stale = None;
         self.surfaces[index].drew(plan.rows);
         self.surfaces[other].dirty = plan.rest;
+        if plan.rest.is_none() && self.surfaces[other].stale.is_some() {
+            self.surfaces[other].forget_superseded();
+        }
         log::debug!(
             target: "zakuro_gpu::writeback",
             "copied tiles {}..{} of 0x{:08X} {}x{} into 0x{:08X} {}x{} on the GPU",
